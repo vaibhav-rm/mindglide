@@ -1,0 +1,2008 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MindGlide — a BioAmp brain game</title>
+<style>
+  :root {
+    --bg: #050914;
+    --ink: #e8f0ff;
+    --dim: #8ea3c4;
+    --teal: #3ff0c8;
+    --violet: #8f7bff;
+    --gold: #ffc76b;
+    --rose: #ff6f8b;
+    --line: rgba(142, 163, 196, 0.18);
+    --glass: rgba(9, 16, 32, 0.72);
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--ink);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    -webkit-user-select: none; user-select: none;
+  }
+  canvas#stage { display: block; width: 100vw; height: 100vh; touch-action: none; }
+
+  /* ---------------------------------------------------------------- HUD */
+  #hud {
+    position: fixed; inset: 0 0 auto 0; z-index: 5;
+    display: flex; align-items: flex-start; justify-content: space-between;
+    gap: 18px; padding: 18px 24px; pointer-events: none;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .mark {
+    width: 30px; height: 30px; border-radius: 10px; flex: none;
+    background: conic-gradient(from 210deg, #3ff0c8, #8f7bff, #3ff0c8);
+    box-shadow: 0 0 22px rgba(63, 240, 200, 0.35);
+    position: relative;
+  }
+  .mark::after {
+    content: ""; position: absolute; inset: 4px; border-radius: 7px;
+    background: #050914;
+  }
+  .brand h1 {
+    margin: 0; font-size: 15px; font-weight: 800;
+    letter-spacing: 0.26em; color: #d6fff6;
+  }
+  .brand span {
+    display: block; margin-top: 3px; font-size: 9.5px; font-weight: 700;
+    letter-spacing: 0.18em; color: var(--dim);
+  }
+  .metrics { display: flex; gap: 26px; text-align: right; }
+  .metric span {
+    display: block; font-size: 9.5px; font-weight: 800;
+    letter-spacing: 0.2em; color: var(--dim);
+  }
+  .metric b {
+    display: block; font-size: 24px; line-height: 1.05; font-weight: 750;
+    font-variant-numeric: tabular-nums;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  }
+  .metric b.dim { color: var(--dim); }
+
+  /* --------------------------------------------------------------- dock */
+  #dock {
+    position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
+    width: min(780px, calc(100vw - 40px)); z-index: 5;
+    padding: 12px 16px 12px; border-radius: 16px;
+    border: 1px solid var(--line);
+    background: var(--glass);
+    backdrop-filter: blur(14px);
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+    pointer-events: none;
+  }
+  .dock-top {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; margin-bottom: 9px;
+  }
+  #stateLabel {
+    font-size: 11px; font-weight: 800; letter-spacing: 0.2em;
+    color: var(--teal); white-space: nowrap;
+  }
+  #stateLabel.dive { color: var(--violet); }
+  #stateLabel.idle { color: var(--dim); }
+  #stateLabel.warn { color: var(--gold); }
+  #stateLabel.bad { color: var(--rose); }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .chip {
+    font-size: 9.5px; font-weight: 800; letter-spacing: 0.14em;
+    padding: 3px 8px; border-radius: 999px;
+    border: 1px solid rgba(63, 240, 200, 0.3);
+    background: rgba(63, 240, 200, 0.09);
+    color: #b9fff1;
+  }
+  .chip.muscle {
+    border-color: rgba(255, 199, 107, 0.35);
+    background: rgba(255, 199, 107, 0.1);
+    color: #ffe0a8;
+  }
+  .chip.off { border-color: var(--line); background: transparent; color: var(--dim); }
+
+  .track {
+    position: relative; height: 10px; border-radius: 999px;
+    background: rgba(142, 163, 196, 0.14);
+    border: 1px solid var(--line); overflow: hidden;
+  }
+  #fill {
+    position: absolute; top: 0; bottom: 0; left: 50%; width: 0%;
+    background: linear-gradient(90deg, #3ff0c8, #7ef7de);
+    border-radius: 999px;
+    transition: left 0.08s linear, width 0.08s linear, background 0.2s linear;
+  }
+  #mid {
+    position: absolute; top: -3px; bottom: -3px; left: 50%; width: 1px;
+    background: rgba(232, 240, 255, 0.45);
+  }
+  .dock-bottom {
+    display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px;
+    margin-top: 7px; font-size: 10.5px; letter-spacing: 0.06em; color: var(--dim);
+    font-variant-numeric: tabular-nums;
+  }
+  .dock-bottom b { color: var(--ink); font-weight: 700; }
+
+  /* ------------------------------------------------------------ overlay */
+  #overlay {
+    position: fixed; inset: 0; z-index: 20; display: none;
+    align-items: center; justify-content: center; padding: 24px;
+    background: rgba(3, 6, 14, 0.72); backdrop-filter: blur(10px);
+  }
+  #overlay.show { display: flex; }
+  .panel {
+    width: min(640px, 100%); max-height: 92vh; overflow: auto;
+    padding: 32px 34px 30px; border-radius: 22px;
+    border: 1px solid rgba(63, 240, 200, 0.18);
+    background:
+      radial-gradient(120% 90% at 50% 0%, rgba(63, 240, 200, 0.10), transparent 60%),
+      radial-gradient(90% 70% at 100% 100%, rgba(143, 123, 255, 0.10), transparent 60%),
+      linear-gradient(165deg, rgba(13, 21, 40, 0.985), rgba(6, 11, 23, 0.99));
+    box-shadow: 0 40px 120px rgba(0, 0, 0, 0.65);
+  }
+  .eyebrow {
+    font-size: 10px; font-weight: 800; letter-spacing: 0.22em;
+    color: var(--teal); margin-bottom: 12px;
+  }
+  .panel h1 {
+    margin: 0 0 12px; font-size: clamp(30px, 6vw, 46px); line-height: 1;
+    letter-spacing: 0.14em; font-weight: 800; color: #e8fffb;
+    text-shadow: 0 0 40px rgba(63, 240, 200, 0.3);
+  }
+  .panel h2 {
+    margin: 0 0 10px; font-size: 25px; letter-spacing: 0.04em; color: #eaf4ff;
+  }
+  .panel p { margin: 9px 0; font-size: 13.5px; line-height: 1.62; color: #c3d2ea; }
+  .panel .lead { font-size: 15px; color: #dce8ff; }
+  .panel .fine { font-size: 11.5px; color: var(--dim); line-height: 1.6; }
+  .panel .good { color: var(--teal); font-weight: 650; }
+  .panel .warn { color: var(--gold); font-weight: 650; }
+
+  .steps { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin: 18px 0 4px; }
+  .step {
+    border: 1px solid var(--line); border-radius: 12px; padding: 11px 13px;
+    background: rgba(142, 163, 196, 0.05);
+    font-size: 12px; line-height: 1.5; color: #bccce6;
+  }
+  .step b {
+    display: block; margin-bottom: 3px; font-size: 10px; letter-spacing: 0.16em;
+    color: var(--teal); text-transform: uppercase;
+  }
+
+  .buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+  button {
+    appearance: none; border: 0; border-radius: 11px; padding: 13px 20px;
+    font: inherit; font-size: 13.5px; font-weight: 750; letter-spacing: 0.02em;
+    cursor: pointer; color: #03110d;
+    background: linear-gradient(180deg, #6cf8dc, #2fdbc0);
+    box-shadow: 0 10px 28px rgba(63, 240, 200, 0.22);
+    transition: transform 0.07s ease, box-shadow 0.18s ease, opacity 0.18s;
+  }
+  button:hover { box-shadow: 0 12px 34px rgba(63, 240, 200, 0.32); }
+  button:active { transform: translateY(1px); }
+  button.ghost {
+    background: rgba(142, 163, 196, 0.08); color: var(--ink);
+    border: 1px solid rgba(142, 163, 196, 0.28); box-shadow: none;
+  }
+  button.ghost:hover { background: rgba(142, 163, 196, 0.16); }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  .kbd {
+    display: inline-block; padding: 1px 6px; border-radius: 5px;
+    border: 1px solid rgba(142, 163, 196, 0.32);
+    background: rgba(142, 163, 196, 0.1);
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 11px;
+  }
+
+  .bar { height: 8px; border-radius: 999px; background: rgba(142, 163, 196, 0.14); overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0%; border-radius: 999px; background: var(--teal); transition: width 0.1s linear; }
+  .progress { height: 8px; border-radius: 999px; background: rgba(142, 163, 196, 0.14); overflow: hidden; margin: 16px 0 12px; }
+  #chkBar { height: 100%; width: 0%; border-radius: 999px; background: linear-gradient(90deg, #3ff0c8, #8f7bff); transition: width 0.1s linear; }
+
+  .rowline {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 14px; font-size: 12px; color: var(--dim); margin: 10px 0;
+  }
+  .rowline .big {
+    font-size: 34px; font-weight: 800; color: #f2fbff;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .lab { display: grid; gap: 10px; margin: 16px 0 6px; }
+  .lab-row { display: grid; grid-template-columns: 96px 1fr 54px; gap: 10px; align-items: center; }
+  .lab-row .name { font-size: 10.5px; letter-spacing: 0.14em; color: var(--dim); font-weight: 800; }
+  .lab-row .val { font-size: 12px; text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .lab-row .bar > i.b2 { background: var(--violet); }
+
+  .toggle {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
+    background: rgba(142, 163, 196, 0.05); margin-top: 14px;
+    font-size: 12.5px; color: #c3d2ea;
+  }
+  .toggle button { padding: 8px 14px; font-size: 12px; }
+
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; margin: 18px 0 6px; }
+  .stat {
+    border: 1px solid var(--line); border-radius: 12px; padding: 12px;
+    background: rgba(142, 163, 196, 0.05); text-align: center;
+  }
+  .stat span { display: block; font-size: 9.5px; letter-spacing: 0.18em; color: var(--dim); font-weight: 800; }
+  .stat b { display: block; margin-top: 5px; font-size: 26px; font-variant-numeric: tabular-nums; }
+
+  /* ------------------------------------------------------------ trainer */
+  #trainer {
+    display: none; position: fixed; left: 50%; top: 92px; transform: translateX(-50%);
+    width: min(560px, calc(100vw - 40px)); z-index: 6; padding: 13px 18px 14px;
+    border-radius: 16px; border: 1px solid var(--line); background: var(--glass);
+    backdrop-filter: blur(14px); box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+  }
+  #trainer.show { display: block; }
+  .tr-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .tr-phase { font-size: 11px; font-weight: 800; letter-spacing: 0.18em; color: var(--teal); }
+  .tr-phase.rest { color: var(--violet); }
+  .rounds { display: flex; gap: 5px; }
+  .rpip { width: 22px; height: 5px; border-radius: 999px; background: rgba(142, 163, 196, 0.22); }
+  .rpip.done { background: var(--teal); }
+  .rpip.now { background: #ffffff; }
+  .tr-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 11px; }
+  .tr-cell { text-align: center; }
+  .tr-cell span { display: block; font-size: 9px; letter-spacing: 0.16em; color: var(--dim); font-weight: 800; }
+  .tr-cell b {
+    display: block; font-size: 19px; font-variant-numeric: tabular-nums;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  }
+  #targetMark {
+    position: absolute; top: -4px; bottom: -4px; width: 2px; left: 68%;
+    background: var(--gold); box-shadow: 0 0 8px rgba(255, 199, 107, 0.8);
+    display: none;
+  }
+
+  @media (max-width: 680px) {
+    #hud { padding: 12px 14px; }
+    .brand span { display: none; }
+    .metrics { gap: 16px; }
+    .metric b { font-size: 19px; }
+    .panel { padding: 24px 20px; }
+    .steps { grid-template-columns: 1fr; }
+    .stats { grid-template-columns: 1fr 1fr; }
+    #dock { bottom: 12px; padding: 10px 12px; }
+  }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<header id="hud">
+  <div class="brand">
+    <div class="mark"></div>
+    <div>
+      <h1>MINDGLIDE</h1>
+      <span>BIOAMP EXG PILL · UNO R3</span>
+    </div>
+  </div>
+  <div class="metrics">
+    <div class="metric"><span>SCORE</span><b id="score">0</b></div>
+    <div class="metric"><span>BEST</span><b id="best" class="dim">0</b></div>
+    <div class="metric"><span>HULL</span><b id="hull">5</b></div>
+  </div>
+</header>
+
+<div id="dock">
+  <div class="dock-top">
+    <span id="stateLabel" class="idle">STANDBY</span>
+    <span class="chips" id="driverChips"></span>
+  </div>
+  <div class="track"><div id="fill"></div><div id="mid"></div><div id="targetMark"></div></div>
+  <div class="dock-bottom">
+    <span>ACTIVATION <b id="actVal">0</b></span>
+    <span>RESPONSE <b id="spanVal">—</b></span>
+    <span>SIGNAL <b id="sigVal">—</b></span>
+    <span>LINK <b id="qualityVal">—</b></span>
+  </div>
+</div>
+
+<div id="trainer">
+  <div class="tr-top">
+    <span class="tr-phase" id="trPhase">BASELINE — RELAX</span>
+    <span class="rounds" id="trRounds"></span>
+  </div>
+  <div class="tr-grid">
+    <div class="tr-cell"><span>TIME</span><b id="trTime">—</b></div>
+    <div class="tr-cell"><span>IN ZONE</span><b id="trZone">0%</b></div>
+    <div class="tr-cell"><span>ROUND</span><b id="trScore">—</b></div>
+    <div class="tr-cell"><span>TOTAL</span><b id="trTotal">—</b></div>
+  </div>
+</div>
+
+<div id="overlay" class="show"><div id="panel" class="panel"></div></div>
+
+<script>
+(() => {
+  "use strict";
+
+  // ======================================================================
+  //  Small helpers
+  // ======================================================================
+  const $ = (id) => document.getElementById(id);
+  const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+  const lerp = (a, b, t) => a + (b - a) * t;
+
+  function median(arr) {
+    if (!arr || arr.length === 0) return 0;
+    const s = arr.slice().sort((x, y) => x - y);
+    const m = s.length >> 1;
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  }
+
+  const store = {
+    get(k, d) {
+      try { const v = localStorage.getItem("mindglide." + k); return v === null ? d : v; }
+      catch (e) { return d; }
+    },
+    set(k, v) {
+      try { localStorage.setItem("mindglide." + k, String(v)); } catch (e) {}
+    }
+  };
+
+  const stage = $("stage");
+  const ctx = stage.getContext("2d");
+  const overlay = $("overlay");
+  const panel = $("panel");
+
+  let W = 0, H = 0, DPR = 1;
+
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = Math.max(360, window.innerWidth);
+    H = Math.max(360, window.innerHeight);
+    stage.width = Math.floor(W * DPR);
+    stage.height = Math.floor(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    if (G.on) G.ship.x = shipX();
+  }
+  const shipX = () => Math.max(104, W * 0.2);
+
+  // ======================================================================
+  //  SIGNAL ENGINE
+  //  ---------------------------------------------------------------------
+  //  This is the part that fixes "I cannot control beta".
+  //
+  //  The old examples mapped ONE raw number (beta / (alpha+theta)) through a
+  //  threshold fixed at compile time. If your beta happens not to move much,
+  //  nothing moves, and if your absolute band power differs from the author's
+  //  head, the threshold is simply in the wrong place.
+  //
+  //  Here every band is normalised against its OWN recent history (a robust
+  //  log-domain z-score). That removes electrode gain, skull thickness, gel
+  //  quality and day-to-day drift. The bands are then mixed with weights
+  //  measured from your own response in the signal check, so whichever band
+  //  you actually modulate becomes the control channel. Beta gets the most
+  //  weight when it responds; alpha-blocking takes over when it does not.
+  //  A jaw-clench channel can be enabled as a last resort.
+  //
+  //  On top of that, an automatic gain and a drifting neutral point keep the
+  //  ship inside the playfield no matter how strong or weak the response is.
+  // ======================================================================
+  const DEFAULTS = { b: 0.62, a: 0.38, t: 0.08, e: 0.0 };
+  const BANDS = ["b", "a", "t", "e"];
+
+  class SignalEngine {
+    constructor() {
+      this.mix = Object.assign({}, DEFAULTS);
+      this.muscle = store.get("muscle", "0") === "1";
+      this.resp = null;
+      this.reset();
+    }
+
+    reset() {
+      this.mu = { b: null, a: null, t: null, e: null };
+      this.sd = { b: 0.40, a: 0.40, t: 0.40, e: 0.40 };
+      this.z = { b: 0, a: 0, t: 0, e: 0 };
+      this.raw = 0;
+      this.bias = 0;
+      this.ctrl = 0;
+      this.span = 1.2;
+      this.buf = [];
+      this.n = 0;
+      this.artEma = 0.55;
+      this.hold = 0;
+      this.dirtyFor = 0;
+      this.contact = 100;
+      this.mains = 0;
+      this.muscleRatio = 0;
+      this.samples = 0;
+      this.artGate = 1.8;
+    }
+
+    weights() {
+      const e = this.muscle ? Math.max(0.3, this.mix.e) : 0;
+      const b = Math.max(0, this.mix.b);
+      const a = Math.max(0, this.mix.a);
+      const t = this.muscle ? 0 : Math.max(0, this.mix.t);
+      const sum = b + a + t + e;
+      if (sum <= 0.001) return { b: 1, a: 0, t: 0, e: 0 };
+      return { b: b / sum, a: a / sum, t: t / sum, e: e / sum };
+    }
+
+    /**
+     * @param s  {beta, alpha, theta, emg, art, mains, contact}
+     * @param dt seconds since the previous sample
+     */
+    push(s, dt) {
+      const d = clamp(dt || 0.04, 0.01, 0.35);
+      this.contact = s.contact;
+      this.mains = s.mains;
+
+      const totalE = s.beta + s.alpha + s.theta + s.emg;
+      this.muscleRatio = totalE > 0.02 ? s.emg / totalE : 0;
+
+      // ---- artefact gate ------------------------------------------------
+      // A blink is a big 1-5 Hz transient. The gate follows a slow average of
+      // that band, so it adapts to how strongly YOUR blinks show up. While
+      // gated, the control value is held instead of being allowed to jump.
+      this.artGate = Math.max(0.75, this.artEma * 3.2);
+      const dirty = s.art > this.artGate || s.contact < 22;
+
+      if (!dirty) this.artEma += (s.art - this.artEma) * Math.min(1, d / 5);
+
+      // ---- per-band normalisation --------------------------------------
+      const eps = 0.02;
+      const logs = {
+        b: Math.log(Math.max(0, s.beta) + eps),
+        a: Math.log(Math.max(0, s.alpha) + eps),
+        t: Math.log(Math.max(0, s.theta) + eps),
+        e: Math.log(Math.max(0, s.emg) + eps)
+      };
+
+      for (let i = 0; i < BANDS.length; i++) {
+        const k = BANDS[i];
+        const l = logs[k];
+        const z = (l - this.mu[k]) / Math.max(0.13, this.sd[k]);
+        this.z[k] = clamp(z, -3.5, 3.5);
+        if (this.mu[k] === null) { this.mu[k] = l; this.z[k] = 0; continue; }
+        if (dirty) continue;
+        // The baseline drops quickly when you are below it and rises only
+        // very slowly, so holding an effort does not get "normalised away".
+        const tau = this.z[k] > 0.5 ? 55 : 6;
+        this.mu[k] += (l - this.mu[k]) * Math.min(1, d / tau);
+        this.sd[k] += (Math.abs(l - this.mu[k]) - this.sd[k]) * Math.min(1, d / 25);
+      }
+
+      // ---- mix the bands into one activation signal ---------------------
+      const w = this.weights();
+      const dir = { b: 1, a: -1, t: -1, e: 1 };
+      let raw = 0, wsum = 0;
+      for (let i = 0; i < BANDS.length; i++) {
+        const k = BANDS[i];
+        if (w[k] <= 0.001) continue;
+        raw += w[k] * dir[k] * this.z[k];
+        wsum += w[k];
+      }
+      raw /= (wsum || 1);
+
+      if (dirty) {
+        this.dirtyFor += d;
+        this.hold = Math.max(this.hold, 0.3);
+      } else {
+        this.dirtyFor = 0;
+        this.samples++;
+        this.raw += (raw - this.raw) * Math.min(1, d / 0.28);
+
+        // Neutral point: tracked while you are low, nearly frozen while you
+        // push, so sustained effort keeps the ship climbing.
+        if (this.raw < 0.45) this.bias += (this.raw - this.bias) * Math.min(1, d / 5);
+        else this.bias += (this.raw - this.bias) * Math.min(1, d / 90);
+
+        const x = this.raw - this.bias;
+        this.buf.push(x);
+        if (this.buf.length > 600) this.buf.shift();
+
+        // Automatic gain: map the middle 60 % of your own recent swing to the
+        // full control range. This is what makes a weak signal playable.
+        if (this.buf.length > 90 && (++this.n % 10) === 0) {
+          const sorted = this.buf.slice().sort((p, q) => p - q);
+          const lo = sorted[Math.floor(sorted.length * 0.2)];
+          const hi = sorted[Math.floor(sorted.length * 0.8)];
+          const target = Math.max(0.4, hi - lo);
+          this.span = lerp(this.span, target, 0.3);
+        }
+      }
+
+      const x = this.raw - this.bias;
+      const gain = clamp(1.9 / clamp(this.span, 0.4, 3.0), 0.35, 4.5);
+      let t = Math.tanh(x * gain);
+      if (Math.abs(t) < 0.1) t = 0;
+
+      if (this.hold > 0) { this.hold -= d; t = this.ctrl; }
+      if (this.dirtyFor > 1.2) t = 0;      // long dropout: drift to neutral
+
+      this.ctrl += (t - this.ctrl) * Math.min(1, d / 0.2);
+    }
+  }
+
+  const engine = new SignalEngine();
+
+  // ======================================================================
+  //  Game state
+  // ======================================================================
+  const G = {
+    on: false,
+    over: false,
+    paused: false,
+    t: 0,
+    score: 0,
+    gates: 0,
+    motes: 0,
+    hull: 5,
+    maxHull: 5,
+    charge: 0,
+    best: Number(store.get("best", 0)) || 0,
+    ship: { x: 0, y: 0, vy: 0, r: 13 },
+    walls: [],
+    orbs: [],
+    parts: [],
+    pops: [],
+    trail: [],
+    invuln: 0,
+    grace: 0,
+    flash: 0,
+    shake: 0,
+    speed: 120,
+    ease: 0.5,
+    lastCenter: null
+  };
+
+  const WALL_W = 44;
+  const TOP_PAD = 96;
+  const BOT_PAD = 108;
+
+  function startGame() {
+    stopTrainer();
+    G.on = true;
+    G.over = false;
+    G.t = 0;
+    G.score = 0;
+    G.gates = 0;
+    G.motes = 0;
+    G.hull = G.maxHull;
+    G.charge = 0;
+    G.ship.x = shipX();
+    G.ship.y = H * 0.5;
+    G.ship.vy = 0;
+    G.walls.length = 0;
+    G.orbs.length = 0;
+    G.parts.length = 0;
+    G.pops.length = 0;
+    G.trail.length = 0;
+    G.invuln = 0;
+    G.grace = 2.6;
+    G.flash = 0;
+    G.shake = 0;
+    G.lastCenter = null;
+    engine.buf.length = 0;
+    engine.bias = engine.raw;
+    engine.span = 1.2;
+    engine.ctrl = 0;
+    engine.hold = 0;
+    hideOverlay();
+    $("score").textContent = "0";
+    $("hull").textContent = String(G.maxHull);
+  }
+
+  // Opening height for a gate at the current difficulty. The ship's travel is
+  // clamped to the same corridor further down, so full-scale attention can
+  // never wedge you into a wall you had no way to reach.
+  function gateOpen() {
+    // -120 keeps at least ~150 px of vertical travel on short screens.
+    const maxOpen = Math.min(H - TOP_PAD - BOT_PAD - 120, 430);
+    return clamp(248 - G.gates * 1.5 + G.ease * 66, 170, maxOpen);
+  }
+
+  function spawnWall() {
+    const margin = TOP_PAD;
+    const open = gateOpen();
+
+    const minC = margin + open / 2;
+    const maxC = H - BOT_PAD - open / 2;
+    let center;
+    if (G.lastCenter === null) {
+      center = clamp(G.ship.y, minC, maxC);
+    } else {
+      const reach = Math.min((maxC - minC) * 0.55, 210);
+      center = clamp(G.lastCenter + (Math.random() * 2 - 1) * reach, minC, maxC);
+    }
+    G.lastCenter = center;
+
+    const top = clamp(center - open / 2, margin, H - BOT_PAD - open);
+    // The first gate starts close so the run begins promptly; the rest enter
+    // from off-screen.
+    const wall = {
+      x: G.walls.length ? W + 46 : G.ship.x + 360,
+      top: top, open: open, scored: false
+    };
+
+    // Kill the previous wall's scoring flag handling safely: walls are removed
+    // when they leave the screen, so this array stays short.
+    G.walls.push(wall);
+
+    if (Math.random() < 0.88) {
+      const y = clamp(center + (Math.random() * 2 - 1) * open * 0.2,
+                      top + 30, top + open - 30);
+      G.orbs.push({ x: wall.x + 22, y: y, r: 9, got: false, ph: Math.random() * 6.283 });
+    }
+  }
+
+  function burst(x, y, n, color, spread) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const s = (0.3 + Math.random()) * (spread || 160);
+      G.parts.push({
+        x: x, y: y,
+        vx: Math.cos(a) * s, vy: Math.sin(a) * s,
+        life: 0.35 + Math.random() * 0.5, max: 0.85,
+        r: 1.6 + Math.random() * 2.4,
+        c: color
+      });
+    }
+  }
+
+  function pop(text, x, y, color) {
+    G.pops.push({ text: text, x: x, y: y, life: 0.9, max: 0.9, c: color || "#ffc76b" });
+  }
+
+  function damage() {
+    if (G.invuln > 0 || G.grace > 0) return;
+    G.hull--;
+    G.invuln = 1.8;
+    G.flash = 0.75;
+    G.shake = 12;
+    burst(G.ship.x, G.ship.y, 22, "#ff6f8b", 210);
+    $("hull").textContent = String(Math.max(0, G.hull));
+    if (G.hull <= 0) endGame();
+  }
+
+  function updateGame(dt) {
+    G.t += dt;
+    G.grace = Math.max(0, G.grace - dt);
+    G.invuln = Math.max(0, G.invuln - dt);
+    G.flash = Math.max(0, G.flash - dt * 1.6);
+    G.shake = Math.max(0, G.shake - dt * 26);
+
+    // ---- current control authority (z-span of the player's own swings) ---
+    const authority = clamp(engine.span, 0.45, 2.2);
+    const ease = clamp((1.55 - authority) / 1.0, 0, 1);
+    G.ease = lerp(G.ease, ease, Math.min(1, dt * 0.7));
+    G.speed = (128 + Math.min(G.score, 90) * 1.15) * (1 - 0.15 * G.ease);
+
+    // ---- vertical control ------------------------------------------------
+    const c = G.on && !G.over ? engine.ctrl : 0;
+    const targetVy = -c * 218;
+    G.ship.vy = lerp(G.ship.vy, targetVy, Math.min(1, dt * 7));
+    G.ship.y += G.ship.vy * dt;
+
+    // Corridor: the ship stays inside the band where gate openings can exist.
+    const open = gateOpen();
+    const topLimit = TOP_PAD + open * 0.5 - 16;
+    const botLimit = H - BOT_PAD - open * 0.5 + 16;
+    if (G.ship.y < topLimit) { G.ship.y = topLimit; G.ship.vy = Math.max(0, G.ship.vy); }
+    if (G.ship.y > botLimit) { G.ship.y = botLimit; G.ship.vy = Math.min(0, G.ship.vy); }
+
+    // ---- trail -----------------------------------------------------------
+    G.trail.push({ x: G.ship.x, y: G.ship.y });
+    if (G.trail.length > 16) G.trail.shift();
+
+    // ---- walls -----------------------------------------------------------
+    const gapDist = 580 - G.ease * 130;
+    const last = G.walls.length ? G.walls[G.walls.length - 1] : null;
+    if (!last || W - last.x > gapDist) spawnWall();
+
+    const dx = G.speed * dt;
+    for (let i = 0; i < G.walls.length; i++) {
+      const w = G.walls[i];
+      w.x -= dx;
+
+      // passed cleanly?
+      if (!w.scored && w.x + WALL_W < G.ship.x - G.ship.r) {
+        w.scored = true;
+        G.gates++;
+        const bonus = 5;
+        G.score += bonus;
+        pop("+" + bonus, G.ship.x + 26, G.ship.y - 26, "#9fe9ff");
+      }
+
+      // collision (circle vs the two slabs)
+      if (!w.scored && G.invuln <= 0 && G.grace <= 0) {
+        const inX = G.ship.x + G.ship.r > w.x && G.ship.x - G.ship.r < w.x + WALL_W;
+        if (inX) {
+          const inTop = G.ship.y - G.ship.r < w.top;
+          const inBot = G.ship.y + G.ship.r > w.top + w.open;
+          if (inTop || inBot) {
+            // Push the ship clear so one hit cannot become three.
+            if (inTop) G.ship.y = w.top + G.ship.r + 1;
+            else G.ship.y = w.top + w.open - G.ship.r - 1;
+            G.ship.vy = 0;
+            damage();
+          }
+        }
+      }
+    }
+    G.walls = G.walls.filter((w) => w.x + WALL_W > -60);
+
+    // ---- orbs ------------------------------------------------------------
+    for (let i = 0; i < G.orbs.length; i++) {
+      const o = G.orbs[i];
+      o.x -= dx;
+      o.ph += dt * 3;
+      if (!o.got) {
+        const ddx = o.x - G.ship.x;
+        const ddy = o.y - G.ship.y;
+        if (ddx * ddx + ddy * ddy < (o.r + G.ship.r + 4) * (o.r + G.ship.r + 4)) {
+          o.got = true;
+          G.motes++;
+          G.charge++;
+          G.score += 6;
+          burst(o.x, o.y, 12, "#ffc76b", 130);
+          pop("+6", o.x, o.y - 12, "#ffc76b");
+          if (G.charge >= 6) {
+            G.charge = 0;
+            if (G.hull < G.maxHull) {
+              G.hull++;
+              $("hull").textContent = String(G.hull);
+              pop("HULL +1", G.ship.x, G.ship.y - 40, "#3ff0c8");
+            }
+          }
+        }
+      }
+    }
+    G.orbs = G.orbs.filter((o) => !o.got && o.x > -40);
+
+    // ---- particles -------------------------------------------------------
+    for (let i = 0; i < G.parts.length; i++) {
+      const p = G.parts[i];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vx *= 0.97;
+      p.vy *= 0.97;
+      p.life -= dt;
+    }
+    G.parts = G.parts.filter((p) => p.life > 0);
+
+    for (let i = 0; i < G.pops.length; i++) {
+      const q = G.pops[i];
+      q.y -= 34 * dt;
+      q.life -= dt;
+    }
+    G.pops = G.pops.filter((q) => q.life > 0);
+  }
+
+  function endGame() {
+    if (!G.on) return;
+    G.on = false;
+    G.over = true;
+    G.paused = false;
+    burst(G.ship.x, G.ship.y, 40, "#ff6f8b", 260);
+
+    if (G.score > G.best) {
+      G.best = G.score;
+      store.set("best", G.best);
+    }
+    $("best").textContent = String(G.best);
+    showRunSummary();
+  }
+
+  function showRunSummary() {
+
+    const span = engine.span;
+    const tips = [];
+    if (mode === "serial" && engine.contact < 45) {
+      tips.push("The signal was weak. Re-check that REF is on an earlobe and the gel is still wet.");
+    }
+    if (span < 0.55) {
+      tips.push("Your swings were small this run, so the gates were kept wide. The Signal lab shows which band you move best — 20 seconds there is worth more than 10 more runs.");
+    } else if (span > 1.6) {
+      tips.push("Strong, clear control. The gates are already tightening to match you.");
+    }
+    if (engine.muscle) {
+      tips.push("Muscle assist was on: jaw clenches lifted the glider. Turn it off in the Signal lab once beta or alpha starts responding.");
+    }
+    if (!tips.length) tips.push("Try a different mental task each gate — maths, recall, or visualisation. One of them will feel more responsive than the others.");
+
+    const total = G.gates + Math.floor(G.motes / 2);
+    showOverlay(`
+      <div class="eyebrow">RUN COMPLETE</div>
+      <h2>${G.score > 0 ? "Nice flight" : "Warm-up over"}</h2>
+      <div class="stats">
+        <div class="stat"><span>SCORE</span><b>${G.score}</b></div>
+        <div class="stat"><span>GATES</span><b>${G.gates}</b></div>
+        <div class="stat"><span>MOTES</span><b>${G.motes}</b></div>
+      </div>
+      <p class="fine">Best so far: ${G.best}${total > 0 ? " · " + total + " clean actions" : ""}.</p>
+      <p>${tips[0]}</p>
+      <div class="buttons">
+        <button data-act="again">Fly again</button>
+        <button data-act="trainer" class="ghost">Scored trainer</button>
+        <button data-act="lab" class="ghost">Signal lab</button>
+        <button data-act="recal" class="ghost">Re-run signal check</button>
+      </div>
+    `);
+  }
+
+  // ======================================================================
+  //  Rendering
+  // ======================================================================
+  const stars = [];
+  function initStars() {
+    stars.length = 0;
+    for (let i = 0; i < 110; i++) {
+      stars.push({
+        x: Math.random() * W, y: Math.random() * H,
+        z: 0.2 + Math.random() * 0.8, s: 0.6 + Math.random() * 1.7
+      });
+    }
+  }
+
+  function drawSky(t, dt) {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, "#050914");
+    g.addColorStop(0.5, "#070f22");
+    g.addColorStop(1, "#04070f");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    // Aurora curtains. Their brightness and sway follow the player's control
+    // value, which doubles as a very readable biofeedback cue.
+    const c = engine.ctrl;
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    const cols = [
+      ["rgba(63, 240, 200,", 0.15],
+      ["rgba(143, 123, 255,", 0.16],
+      ["rgba(96, 180, 255,", 0.10]
+    ];
+    for (let i = 0; i < 3; i++) {
+      const amp = 34 + i * 20 + c * 26;
+      const sp = 0.16 + i * 0.06;
+      ctx.beginPath();
+      for (let x = -20; x <= W + 20; x += 22) {
+        const y = H * (0.26 + i * 0.19)
+          + Math.sin(x * 0.0042 + t * sp + i) * amp
+          + Math.sin(x * 0.0115 - t * sp * 1.7) * amp * 0.35;
+        if (x <= -20) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = cols[i][0] + (cols[i][1] * (0.65 + 0.35 * Math.max(0, c))).toFixed(3) + ")";
+      ctx.lineWidth = 74 - i * 16;
+      ctx.lineCap = "round";
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Stars.
+    for (let i = 0; i < stars.length; i++) {
+      const s = stars[i];
+      s.x -= s.z * (G.on ? G.speed * 0.12 : 6) * dt;
+      if (s.x < -3) { s.x = W + 3; s.y = Math.random() * H; }
+      ctx.globalAlpha = 0.16 + s.z * 0.5;
+      ctx.fillStyle = "#b9d8ff";
+      ctx.fillRect(s.x, s.y, s.s, s.s);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawWalls() {
+    for (let i = 0; i < G.walls.length; i++) {
+      const w = G.walls[i];
+      const grad = ctx.createLinearGradient(w.x, 0, w.x + WALL_W, 0);
+      grad.addColorStop(0, "rgba(96, 84, 196, 0.66)");
+      grad.addColorStop(0.55, "rgba(44, 50, 112, 0.86)");
+      grad.addColorStop(1, "rgba(17, 23, 52, 0.94)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(w.x, 0, WALL_W, w.top);
+      ctx.fillRect(w.x, w.top + w.open, WALL_W, H - (w.top + w.open));
+
+      // Inner structural lines.
+      ctx.fillStyle = "rgba(180, 196, 255, 0.12)";
+      for (let y = 16; y < H; y += 26) {
+        if (y > w.top - 10 && y < w.top + w.open + 6) continue;
+        ctx.fillRect(w.x + 9, y, WALL_W - 18, 1);
+      }
+
+      // Lit trailing edge, so the wall reads as solid against the sky.
+      ctx.fillStyle = "rgba(143, 123, 255, 0.45)";
+      ctx.fillRect(w.x + WALL_W - 2, 0, 2, w.top);
+      ctx.fillRect(w.x + WALL_W - 2, w.top + w.open, 2, H - (w.top + w.open));
+      ctx.fillStyle = "rgba(63, 240, 200, 0.14)";
+      ctx.fillRect(w.x, 0, 1.5, w.top);
+      ctx.fillRect(w.x, w.top + w.open, 1.5, H - (w.top + w.open));
+
+      // Glowing lips of the gate.
+      const edge = ctx.createLinearGradient(w.x - 6, 0, w.x + WALL_W + 6, 0);
+      edge.addColorStop(0, "rgba(63, 240, 200, 0)");
+      edge.addColorStop(0.5, "rgba(120, 255, 232, 0.95)");
+      edge.addColorStop(1, "rgba(63, 240, 200, 0)");
+      ctx.fillStyle = edge;
+      ctx.fillRect(w.x - 6, w.top - 2.5, WALL_W + 12, 2.5);
+      ctx.fillRect(w.x - 6, w.top + w.open, WALL_W + 12, 2.5);
+    }
+  }
+
+  function drawOrbs(t) {
+    for (let i = 0; i < G.orbs.length; i++) {
+      const o = G.orbs[i];
+      const pulse = 0.6 + 0.4 * Math.sin(o.ph);
+      const g = ctx.createRadialGradient(o.x, o.y, 1, o.x, o.y, 22);
+      g.addColorStop(0, "rgba(255, 226, 160, 0.95)");
+      g.addColorStop(0.35, "rgba(255, 199, 107, 0.45)");
+      g.addColorStop(1, "rgba(255, 199, 107, 0)");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, 22, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#ffe6b0";
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, 4.2 + pulse * 1.1, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = "rgba(255, 199, 107, " + (0.28 + 0.24 * pulse).toFixed(2) + ")";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, 11 + pulse * 3, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  function drawShip(t) {
+    const p = G.ship;
+    const c = engine.ctrl;
+
+    // Trail.
+    if (G.trail.length > 2) {
+      ctx.lineCap = "round";
+      for (let i = 1; i < G.trail.length; i++) {
+        const a = i / G.trail.length;
+        ctx.strokeStyle = "rgba(63, 240, 200, " + (a * 0.20).toFixed(3) + ")";
+        ctx.lineWidth = 1 + a * 6;
+        ctx.beginPath();
+        ctx.moveTo(G.trail[i - 1].x, G.trail[i - 1].y);
+        ctx.lineTo(G.trail[i].x, G.trail[i].y);
+        ctx.stroke();
+      }
+    }
+
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(clamp(p.vy / 900, -0.3, 0.3));
+
+    // Engine flame.
+    if (c > 0.12) {
+      const len = 12 + c * 22 + Math.random() * 5;
+      const fg = ctx.createLinearGradient(-12, 0, -12 - len, 0);
+      fg.addColorStop(0, "rgba(63, 240, 200, 0.85)");
+      fg.addColorStop(1, "rgba(63, 240, 200, 0)");
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.moveTo(-11, -5.5);
+      ctx.lineTo(-12 - len, 0);
+      ctx.lineTo(-11, 5.5);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Hull.
+    ctx.shadowColor = "#3ff0c8";
+    ctx.shadowBlur = 20;
+    const hullGrad = ctx.createLinearGradient(-12, -12, 16, 12);
+    hullGrad.addColorStop(0, "#9ffce8");
+    hullGrad.addColorStop(0.5, "#3ff0c8");
+    hullGrad.addColorStop(1, "#1fb9a0");
+    ctx.fillStyle = hullGrad;
+    ctx.beginPath();
+    ctx.moveTo(17, 0);
+    ctx.lineTo(-6, -11.5);
+    ctx.lineTo(-1, 0);
+    ctx.lineTo(-6, 11.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    ctx.strokeStyle = "rgba(232, 255, 251, 0.85)";
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    ctx.fillStyle = "#04140f";
+    ctx.beginPath();
+    ctx.arc(1, 0, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (G.invuln > 0) {
+      const pulse = 0.3 + 0.35 * Math.sin(t * 14);
+      ctx.strokeStyle = "rgba(255, 199, 107, " + pulse.toFixed(2) + ")";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, p.r + 9, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawParts(dt) {
+    for (let i = 0; i < G.parts.length; i++) {
+      const p = G.parts[i];
+      const a = clamp(p.life / p.max, 0, 1);
+      ctx.globalAlpha = a;
+      ctx.fillStyle = p.c;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r * (0.4 + a), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    ctx.textAlign = "left";
+    ctx.font = "700 13px ui-monospace, SFMono-Regular, Consolas, monospace";
+    for (let i = 0; i < G.pops.length; i++) {
+      const q = G.pops[i];
+      ctx.globalAlpha = clamp(q.life / q.max, 0, 1);
+      ctx.fillStyle = q.c;
+      ctx.fillText(q.text, q.x, q.y);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function draw(dt, t) {
+    drawSky(t, dt);
+
+    const sx = G.shake > 0 ? (Math.random() - 0.5) * G.shake : 0;
+    const sy = G.shake > 0 ? (Math.random() - 0.5) * G.shake : 0;
+
+    ctx.save();
+    ctx.translate(sx, sy);
+    if (G.on || G.over) {
+      drawWalls();
+      drawOrbs(t);
+      drawParts(dt);
+      if (!G.over) drawShip(t);
+    }
+    ctx.restore();
+
+    // Vignette.
+    const vg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.78);
+    vg.addColorStop(0, "rgba(0,0,0,0)");
+    vg.addColorStop(1, "rgba(2,4,10,0.62)");
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, W, H);
+
+    if (trainer.on) {
+      ctx.textAlign = "center";
+      ctx.fillStyle = "rgba(232, 248, 255, 0.92)";
+      ctx.font = "800 15px ui-sans-serif, system-ui, sans-serif";
+      const cue = trainer.phase === "push" ? "PUSH — KEEP THE BAR PAST THE GOLD LINE"
+        : trainer.phase === "rest" ? "REST — LET THE BAR FALL" : "RELAX — QUIET BASELINE";
+      ctx.fillText(cue, W / 2, H * 0.46);
+      ctx.fillStyle = "rgba(142, 163, 196, 0.85)";
+      ctx.font = "600 12px ui-sans-serif, system-ui, sans-serif";
+      ctx.fillText("round " + Math.min(trainer.round + 1, trainer.rounds) + " of " + trainer.rounds, W / 2, H * 0.46 + 20);
+    }
+
+    if (G.on && G.grace > 0) {
+      ctx.textAlign = "center";
+      ctx.fillStyle = "rgba(214, 255, 246, 0.92)";
+      ctx.font = "800 15px ui-sans-serif, system-ui, sans-serif";
+      ctx.fillText("SETTLE IN — " + Math.ceil(G.grace).toString(), W / 2, H * 0.42);
+      ctx.fillStyle = "rgba(142, 163, 196, 0.8)";
+      ctx.font = "600 12px ui-sans-serif, system-ui, sans-serif";
+      ctx.fillText("relax for a neutral glide, then push to climb", W / 2, H * 0.42 + 20);
+    }
+
+    if (G.flash > 0) {
+      ctx.fillStyle = "rgba(255, 111, 139, " + (G.flash * 0.38).toFixed(3) + ")";
+      ctx.fillRect(0, 0, W, H);
+    }
+  }
+
+  // ======================================================================
+  //  HUD
+  // ======================================================================
+  let lastHud = 0;
+  let labOpen = false;
+
+  function signalLabel() {
+    if (mode === "demo") return { text: "DEMO", cls: "demo" };
+    if (mode !== "serial") return { text: "—", cls: "" };
+    if (engine.samples < 30) return { text: "WARMING", cls: "warn" };
+    if (engine.contact < 35) return { text: "NO CONTACT", cls: "bad" };
+    if (engine.contact < 62 || engine.mains > 0.5) return { text: "NOISY", cls: "warn" };
+    if (engine.muscleRatio > 0.64) return { text: "TENSE", cls: "warn" };
+    return { text: "CLEAN", cls: "good" };
+  }
+
+  function updateHud(now) {
+    if (now - lastHud < 80) return;
+    lastHud = now;
+
+    const c = clamp(engine.ctrl, -1, 1);
+    const pct = (Math.abs(c) * 50).toFixed(1);
+    const fill = $("fill");
+    fill.style.width = pct + "%";
+    fill.style.left = (c >= 0 ? 50 : 50 - parseFloat(pct)) + "%";
+
+    $("actVal").textContent = (c * 100).toFixed(0);
+    $("spanVal").textContent = engine.samples > 30 ? engine.span.toFixed(2) : "—";
+    $("score").textContent = String(G.score);
+    $("best").textContent = String(G.best);
+
+    const sig = signalLabel();
+    const sigEl = $("sigVal");
+    sigEl.textContent = sig.text;
+    $("qualityVal").textContent = linkLabel();
+
+    const label = $("stateLabel");
+    let text = "STANDBY", cls = "idle";
+    if (G.on && G.paused) {
+      text = "PAUSED"; cls = "warn";
+    } else if (G.on) {
+      if (engine.hold > 0 && engine.dirtyFor > 0.08) { text = "ARTEFACT — HOLDING"; cls = "warn"; }
+      else if (c > 0.12) { text = "LIFT"; cls = ""; }
+      else if (c < -0.12) { text = "DIVE"; cls = "dive"; }
+      else { text = "NEUTRAL"; cls = "idle"; }
+    } else if (G.over) {
+      text = "RUN OVER"; cls = "bad";
+    } else if (check.active) {
+      text = "SIGNAL CHECK"; cls = "warn";
+    } else if (trainer.on) {
+      text = trainer.phase === "rest" ? "REST" : "TRAINING"; cls = "";
+    } else if (mode) {
+      text = "READY"; cls = "";
+    }
+    label.textContent = text;
+    label.className = cls;
+
+    // Driver chips: the share of control each band currently holds.
+    const w = engine.weights();
+    const chips = [];
+    if (w.b > 0.08) chips.push(['BETA ' + Math.round(w.b * 100), ""]);
+    if (w.a > 0.08) chips.push(['ALPHA ' + Math.round(w.a * 100), ""]);
+    if (w.t > 0.08) chips.push(['THETA ' + Math.round(w.t * 100), ""]);
+    if (w.e > 0.08) chips.push(['MUSCLE ' + Math.round(w.e * 100), "muscle"]);
+    const holder = $("driverChips");
+    holder.innerHTML = chips.map((c2) => '<span class="chip ' + c2[1] + '">' + c2[0] + "</span>").join("") ||
+      '<span class="chip off">NO DRIVER YET</span>';
+
+    if (labOpen) updateLab();
+  }
+
+  // ======================================================================
+  //  Overlays
+  // ======================================================================
+  function showOverlay(html) {
+    panel.innerHTML = html;
+    overlay.classList.add("show");
+  }
+  function hideOverlay() {
+    labOpen = false;
+    overlay.classList.remove("show");
+  }
+
+  function serialAvailable() {
+    return typeof navigator !== "undefined" && "serial" in navigator;
+  }
+
+  function showWelcome() {
+    const ok = serialAvailable();
+    showOverlay(`
+      <div class="eyebrow">BIOAMP EXG PILL · ARDUINO UNO R3</div>
+      <h1>MINDGLIDE</h1>
+      <p class="lead">Hold your attention and the glider climbs. Let go and it sinks. Thread the gates, collect the motes, keep your hull intact.</p>
+      <div class="steps">
+        <div class="step"><b>1 · Electrodes</b>IN+ forehead midline · IN− one earlobe · REF the other earlobe</div>
+        <div class="step"><b>2 · Wiring</b>VCC → 5V · GND → GND · OUT → A0</div>
+        <div class="step"><b>3 · Upload</b><span class="kbd">10-mindglide.ino</span> to the UNO R3, 115200 baud</div>
+        <div class="step"><b>4 · Play</b>Close the Arduino Serial Monitor, connect, then run the signal check</div>
+      </div>
+      <div class="buttons">
+        <button data-act="connect" ${ok ? "" : "disabled"}>Connect the BioAmp</button>
+        <button data-act="demo" class="ghost">Demo mode</button>
+        <button data-act="trainer" class="ghost">Scored trainer</button>
+        <button data-act="lab" class="ghost">Signal lab</button>
+      </div>
+      <p class="fine" style="margin-top:16px">
+        ${ok
+          ? "Uses the Web Serial API in Chrome or Edge. If Connect fails, run <span class=\"kbd\">serve.ps1</span> in the game folder and open <span class=\"kbd\">http://localhost:8000</span>."
+          : "This browser has no Web Serial support. Use Chrome or Edge on a desktop, or try Demo mode."}
+      </p>
+      <p class="fine">A DIY neuroscience demo, not a medical device. Not for use while driving.</p>
+    `);
+  }
+
+  // ---------------------------------------------------------------- check
+  const PHASES = [
+    { key: "relax",  ms: 9000,  from: 2500, title: "RELAX",  body: "Let your mind wander. Loose jaw, steady gaze on the screen. Blink normally." },
+    { key: "effort", ms: 10000, from: 2500, title: "PUSH",   body: "Do hard mental arithmetic — 17 × 23, then 39 × 17. Keep your face and jaw relaxed." },
+    { key: "muscle", ms: 6000,  from: 1500, title: "CLENCH", body: "Gently clench your jaw for one second, then release. Repeat. (Skippable.)" }
+  ];
+
+  // In demo mode the same phases are driven by mouse/space/C instead of a brain.
+  function phaseBody(ph) {
+    if (mode !== "demo") return ph.body;
+    if (ph.key === "relax") return "Let go of the mouse and stay relaxed. This is the simulated baseline.";
+    if (ph.key === "effort") return "Hold the mouse button (or space) for the whole phase — that is the simulated attention signal.";
+    return "Hold <b>C</b> to simulate repeated jaw clenches. (Skippable.)";
+  }
+
+  const check = {
+    active: false,
+    phase: 0,
+    t0: 0,
+    samples: { relax: [], effort: [], muscle: [] },
+    result: null,
+    autoMuscle: false
+  };
+
+  function showCheck() {
+    // A check while flying would fight the run, so end it first.
+    if (G.on) { G.on = false; G.over = false; G.paused = false; }
+    if (mode === null) { showWelcome(); return; }
+    stopTrainer();
+    check.active = true;
+    check.phase = 0;
+    check.t0 = performance.now();
+    check.samples = { relax: [], effort: [], muscle: [] };
+    check.result = null;
+    check.autoMuscle = false;
+    engine.reset();
+    setStatus("Signal check");
+    renderCheckPhase();
+  }
+
+  function renderCheckPhase() {
+    const ph = PHASES[check.phase];
+    showOverlay(`
+      <div class="eyebrow">SIGNAL CHECK · ${check.phase + 1} / ${PHASES.length}</div>
+      <h2 id="chkTitle">${ph.title}</h2>
+      <p class="lead" id="chkBody">${phaseBody(ph)}</p>
+      <div class="progress"><div id="chkBar"></div></div>
+      <div class="lab">
+        <div class="lab-row"><span class="name">BETA</span><span class="bar"><i id="chkB"></i></span><span class="val" id="chkBv">0.0</span></div>
+        <div class="lab-row"><span class="name">ALPHA</span><span class="bar"><i id="chkA" class="b2"></i></span><span class="val" id="chkAv">0.0</span></div>
+        <div class="lab-row"><span class="name">MUSCLE</span><span class="bar"><i id="chkE"></i></span><span class="val" id="chkEv">0.0</span></div>
+      </div>
+      <p class="fine" id="chkHint">These bars show each band against its own recent average. A bar that moves when you try is a bar the game can steer with.</p>
+      <div class="buttons">
+        ${check.phase === 2 ? '<button data-act="skipclench" class="ghost">Skip clench</button>' : ""}
+        <button data-act="skipcheck" class="ghost">Skip the check</button>
+      </div>
+    `);
+  }
+
+  function updateCheck(now) {
+    if (!check.active) return;
+    const ph = PHASES[check.phase];
+    const el = now - check.t0;
+
+    const bar = $("chkBar");
+    if (bar) bar.style.width = (clamp(el / ph.ms, 0, 1) * 100).toFixed(1) + "%";
+
+    const set = (id, v) => {
+      const el2 = $(id);
+      if (!el2) return;
+      el2.style.width = clamp(50 + v * 26, 0, 100).toFixed(1) + "%";
+    };
+    set("chkB", engine.z.b);
+    set("chkA", engine.z.a);
+    set("chkE", engine.z.e);
+    const setv = (id, v) => { const el2 = $(id); if (el2) el2.textContent = (v >= 0 ? "+" : "") + v.toFixed(1); };
+    setv("chkBv", engine.z.b);
+    setv("chkAv", engine.z.a);
+    setv("chkEv", engine.z.e);
+
+    if (el >= ph.ms) {
+      if (check.phase < PHASES.length - 1) {
+        check.phase++;
+        check.t0 = now;
+        renderCheckPhase();
+      } else {
+        finishCheck();
+      }
+    }
+  }
+
+  function finishCheck() {
+    check.active = false;
+
+    const zr = check.samples.relax;
+    const ze = check.samples.effort;
+    const zm = check.samples.muscle;
+    // Signed response per band, already in z units (baselines are per-band).
+    const resp = bandResponse(zr, ze, zm);
+    check.result = resp;
+    engine.resp = resp;
+
+    const built = mixFromResponse(resp);
+    const weak = built.weak;
+    check.autoMuscle = weak && resp.e > 0.5;
+    if (check.autoMuscle) engine.muscle = true;
+    engine.mix = built.mix;
+
+    showReady(weak);
+  }
+
+  const medianOf = (arr, k) => (arr.length ? median(arr.map((o) => o[k])) : 0);
+
+  // High percentile of a band: clenches are transient, so a median would read
+  // a run of clean samples in between them as "no response".
+  function pctlOf(arr, k, p) {
+    if (!arr.length) return 0;
+    const v = arr.map((o) => o[k]).sort((x, y) => x - y);
+    return v[Math.min(v.length - 1, Math.floor(p * v.length))];
+  }
+
+  // Signed per-band response between a resting baseline and an active phase.
+  function bandResponse(relax, active, clench) {
+    return {
+      b: medianOf(active, "b") - medianOf(relax, "b"),
+      a: -(medianOf(active, "a") - medianOf(relax, "a")),
+      t: -(medianOf(active, "t") - medianOf(relax, "t")),
+      e: pctlOf(clench, "e", 0.7) - medianOf(relax, "e")
+    };
+  }
+
+  // Turn measured per-band responses into mixer weights. Shared by the signal
+  // check and the trainer so both paths configure the game the same way.
+  function mixFromResponse(resp) {
+    const pw = (v) => Math.pow(Math.max(0, v), 1.25);
+    const p = { b: pw(resp.b), a: pw(resp.a), t: pw(resp.t), e: pw(resp.e) };
+    const total = p.b + p.a + p.t + p.e;
+    if (total < 0.35) return { mix: Object.assign({}, DEFAULTS), total: total, weak: true };
+    return {
+      mix: {
+        b: 0.7 * (p.b / total) + 0.3 * DEFAULTS.b,
+        a: 0.7 * (p.a / total) + 0.3 * DEFAULTS.a,
+        t: 0.7 * (p.t / total) + 0.3 * DEFAULTS.t,
+        e: 0.7 * (p.e / total)
+      },
+      total: total,
+      weak: false
+    };
+  }
+
+  // ======================================================================
+  //  SCORED TRAINER
+  //  ---------------------------------------------------------------------
+  //  A 15 s baseline, then five rounds of 20 s push + 8 s rest. The score is
+  //  time spent above your own target line, not a bigger number, so a weak
+  //  signal can still score well by being consistent. The target rises when
+  //  you succeed and falls when you struggle, and the same measured response
+  //  is used to set the game's mixer weights.
+  // ======================================================================
+  const TR = { baseline: 15000, push: 20000, rest: 8000 };
+
+  const trainer = {
+    on: false,
+    phase: "idle",
+    t0: 0,
+    round: 0,
+    rounds: 5,
+    target: 0.35,
+    inZone: 0,
+    base: [],
+    push: [],
+    scores: [],
+    resp: null,
+    mix: null
+  };
+
+  function stopTrainer() {
+    trainer.on = false;
+    trainer.phase = "idle";
+    const t = $("trainer");
+    if (t) t.classList.remove("show");
+    const mk = $("targetMark");
+    if (mk) mk.style.display = "none";
+  }
+
+  function renderRounds() {
+    const holder = $("trRounds");
+    if (!holder) return;
+    let html = "";
+    for (let i = 0; i < trainer.rounds; i++) {
+      const cls = i < trainer.scores.length ? "done" : (i === trainer.round ? "now" : "");
+      html += '<span class="rpip ' + cls + '"></span>';
+    }
+    holder.innerHTML = html;
+  }
+
+  function startTrainer() {
+    if (mode === null) { showWelcome(); return; }
+    if (G.on) { G.on = false; G.over = false; G.paused = false; }
+    check.active = false;
+    hideOverlay();
+
+    trainer.on = true;
+    trainer.phase = "baseline";
+    trainer.t0 = performance.now();
+    trainer.round = 0;
+    trainer.inZone = 0;
+    trainer.base = [];
+    trainer.push = [];
+    trainer.scores = [];
+    trainer.resp = null;
+    trainer.mix = null;
+    trainer.target = 0.35;
+    engine.reset();
+    engine.buf.length = 0;
+
+    $("trainer").classList.add("show");
+    $("targetMark").style.display = "block";
+    renderRounds();
+    updateTrainerHud();
+  }
+
+  function setTrainerClock(ms) {
+    const e = $("trTime");
+    if (e) e.textContent = Math.max(0, Math.ceil(ms / 1000)) + "s";
+  }
+
+  function updateTrainerHud() {
+    const zone = trainer.phase === "push" ? trainer.inZone / (TR.push / 1000) : 0;
+    const zEl = $("trZone");
+    if (zEl) zEl.textContent = Math.round(clamp(zone, 0, 1) * 100) + "%";
+
+    const last = trainer.scores.length ? trainer.scores[trainer.scores.length - 1] : null;
+    const sEl = $("trScore");
+    if (sEl) sEl.textContent = last === null ? "—" : String(last);
+
+    const tot = trainer.scores.length
+      ? Math.round(trainer.scores.reduce((s, v) => s + v, 0) / trainer.scores.length)
+      : null;
+    const tEl = $("trTotal");
+    if (tEl) tEl.textContent = tot === null ? "—" : String(tot);
+
+    const ph = $("trPhase");
+    if (ph) {
+      ph.textContent = trainer.phase === "baseline" ? "BASELINE — RELAX"
+        : trainer.phase === "push" ? "PUSH — HOLD ABOVE THE LINE" : "REST — LET GO";
+      ph.className = "tr-phase" + (trainer.phase === "rest" ? " rest" : "");
+    }
+    const mk = $("targetMark");
+    if (mk) mk.style.left = clamp(50 + trainer.target * 50, 2, 98).toFixed(1) + "%";
+  }
+
+  function updateTrainer(now, dt) {
+    if (!trainer.on) return;
+    const el = now - trainer.t0;
+    const c = engine.ctrl;
+
+    if (trainer.phase === "baseline") {
+      if (engine.samples > 30) trainer.base.push({ c: c, b: engine.z.b, a: engine.z.a, t: engine.z.t, e: engine.z.e });
+      setTrainerClock(TR.baseline - el);
+      if (el >= TR.baseline) {
+        const vals = trainer.base.map((o) => o.c !== undefined ? o.c : 0);
+        const sorted = vals.slice().sort((x, y) => x - y);
+        const med = sorted.length ? sorted[Math.floor(sorted.length * 0.5)] : 0;
+        const hi = sorted.length ? sorted[Math.floor(sorted.length * 0.8)] : 0.5;
+        const lo = sorted.length ? sorted[Math.floor(sorted.length * 0.2)] : -0.5;
+        // Cap at 0.75: control is bounded by ±1, so a target above that would
+        // be unbeatable if the baseline happened to be measured while tense.
+        trainer.target = clamp(med + Math.max(0.22, 0.45 * (hi - lo)), -0.5, 0.75);
+        trainer.phase = "push";
+        trainer.t0 = now;
+        trainer.inZone = 0;
+        renderRounds();
+      }
+    } else if (trainer.phase === "push") {
+      if (c > trainer.target) trainer.inZone += dt;
+      if (engine.samples > 30) trainer.push.push({ b: engine.z.b, a: engine.z.a, t: engine.z.t, e: engine.z.e });
+      setTrainerClock(TR.push - el);
+      if (el >= TR.push) {
+        const score = Math.round(clamp(trainer.inZone / (TR.push / 1000), 0, 1) * 100);
+        trainer.scores.push(score);
+        // Adaptive target: push it up when the round was easy, down when hard.
+        if (score >= 65) trainer.target = clamp(trainer.target + 0.1, -0.5, 0.85);
+        else if (score < 30) trainer.target = clamp(trainer.target - 0.1, -0.5, 0.85);
+        trainer.round++;
+        trainer.phase = "rest";
+        trainer.t0 = now;
+        renderRounds();
+      }
+    } else if (trainer.phase === "rest") {
+      setTrainerClock(TR.rest - el);
+      if (el >= TR.rest) {
+        if (trainer.round >= trainer.rounds) { finishTrainer(); return; }
+        trainer.phase = "push";
+        trainer.t0 = now;
+        trainer.inZone = 0;
+        renderRounds();
+      }
+    }
+    updateTrainerHud();
+  }
+
+  function finishTrainer() {
+    trainer.on = false;
+    trainer.phase = "done";
+    const t = $("trainer");
+    if (t) t.classList.remove("show");
+    const mk = $("targetMark");
+    if (mk) mk.style.display = "none";
+
+    // The trainer has no clench phase, so the muscle term stays at zero.
+    const resp = bandResponse(trainer.base, trainer.push, []);
+    const built = mixFromResponse(resp);
+    trainer.resp = resp;
+    trainer.mix = built.mix;
+
+    const scores = trainer.scores;
+    const total = scores.length ? Math.round(scores.reduce((s, v) => s + v, 0) / scores.length) : 0;
+    const best = scores.length ? Math.max.apply(null, scores) : 0;
+    const grade = total >= 75 ? "A" : total >= 55 ? "B" : total >= 35 ? "C" : "D";
+    const bars = scores.map((s, i) =>
+      '<div class="lab-row"><span class="name">ROUND ' + (i + 1) + '</span>' +
+      '<span class="bar"><i style="width:' + s + '%"></i></span>' +
+      '<span class="val">' + s + '</span></div>'
+    ).join("");
+
+    showOverlay(`
+      <div class="eyebrow">TRAINER COMPLETE</div>
+      <h2>Grade ${grade} · ${total}</h2>
+      <p class="fine">Score is the share of each 20-second push spent above your own target line — consistency, not raw signal size. The target rose when you made it and fell when you did not.</p>
+      <div class="lab">${bars}</div>
+      <div class="stats">
+        <div class="stat"><span>AVERAGE</span><b>${total}</b></div>
+        <div class="stat"><span>BEST ROUND</span><b>${best}</b></div>
+        <div class="stat"><span>BETA / ALPHA</span><b>${Math.round(trainer.mix.b * 100)}/${Math.round(trainer.mix.a * 100)}</b></div>
+      </div>
+      <p class="fine">Measured response — beta ${resp.b.toFixed(2)}z · alpha-block ${resp.a.toFixed(2)}z${built.weak ? " · weak, so the defaults are kept" : ""}.</p>
+      <div class="buttons">
+        <button data-act="usemix">Use these weights &amp; fly</button>
+        <button data-act="trainer" class="ghost">Train again</button>
+        <button data-act="lab" class="ghost">Signal lab</button>
+      </div>
+    `);
+  }
+
+  function showReady(weak) {
+    const r = check.result || { b: 0, a: 0, t: 0, e: 0 };
+    const w = engine.weights();
+    const pct = (v) => Math.round(v * 100) + "%";
+    const qual = engine.contact > 70 ? "CLEAN" : engine.contact > 45 ? "OK" : "NOISY";
+    const tip = weak
+      ? (check.autoMuscle
+          ? "Your EEG bands barely moved, so <b>muscle assist was switched on</b> — a jaw clench now lifts the glider. The gates are also wider and the auto-gain is doing the heavy lifting. Turn muscle assist off in the Signal lab whenever you want to try pure EEG again."
+          : "Your EEG bands barely moved this time. The game is still playable: the auto-gain maps whatever range you do produce onto the full ship travel. Give the Signal lab 20 seconds before your next run.")
+      : "Calibration found a usable response. Beta and alpha are mixed with the weights below, so whichever one you modulate most is the one steering.";
+
+    showOverlay(`
+      <div class="eyebrow">SIGNAL CHECK COMPLETE</div>
+      <h2>${weak ? "Gentle mode armed" : "Ready to glide"}</h2>
+      <div class="stats">
+        <div class="stat"><span>BETA</span><b>${pct(w.b)}</b></div>
+        <div class="stat"><span>ALPHA</span><b>${pct(w.a)}</b></div>
+        <div class="stat"><span>${engine.muscle ? "MUSCLE" : "THETA"}</span><b>${engine.muscle ? pct(w.e) : pct(w.t)}</b></div>
+      </div>
+      <p class="fine">Response — beta ${r.b.toFixed(2)}z · alpha-block ${r.a.toFixed(2)}z · muscle ${r.e.toFixed(2)}z · contact ${qual}</p>
+      <p>${tip}</p>
+      <div class="buttons">
+        <button data-act="start">Start flying</button>
+        <button data-act="trainer" class="ghost">Scored trainer</button>
+        <button data-act="lab" class="ghost">Signal lab</button>
+        <button data-act="recal" class="ghost">Re-run check</button>
+      </div>
+    `);
+  }
+
+  // ------------------------------------------------------------------ lab
+  function showLab() {
+    labOpen = true;
+    if (G.on) G.paused = true;
+    showOverlay(`
+      <div class="eyebrow">SIGNAL LAB</div>
+      <h2>Find the band you can move</h2>
+      <p class="fine">Do 10 seconds of each task and watch which bar actually moves. That bar is your control channel — the game mixes with the weights you measured, and the auto-gain amplifies whatever you have.</p>
+      <div class="lab">
+        <div class="lab-row"><span class="name">BETA 13–25</span><span class="bar"><i id="labB"></i></span><span class="val" id="labBv">0.0</span></div>
+        <div class="lab-row"><span class="name">ALPHA 8–12</span><span class="bar"><i id="labA" class="b2"></i></span><span class="val" id="labAv">0.0</span></div>
+        <div class="lab-row"><span class="name">THETA 4–8</span><span class="bar"><i id="labT" class="b2"></i></span><span class="val" id="labTv">0.0</span></div>
+        <div class="lab-row"><span class="name">MUSCLE 26–45</span><span class="bar"><i id="labE"></i></span><span class="val" id="labEv">0.0</span></div>
+      </div>
+      <p class="fine">
+        <b>Beta:</b> mental arithmetic, recalling a list, mental imagery.<br>
+        <b>Alpha:</b> stare hard at one point and analyse it — alpha falls. Look away and it rises.<br>
+        <b>Muscle:</b> clench your jaw or press your tongue to the roof of your mouth.
+      </p>
+      <div class="lab-row" style="grid-template-columns:96px 1fr 54px">
+        <span class="name">AUTO</span>
+        <span class="bar"><i id="labAuto"></i></span>
+        <span class="val" id="labAutoV">0.0</span>
+      </div>
+      <div class="toggle">
+        <span>Muscle assist (jaw clench also lifts the glider)</span>
+        <button data-act="muscle" class="${engine.muscle ? "" : "ghost"}">${engine.muscle ? "ON" : "OFF"}</button>
+      </div>
+      <div class="buttons">
+        <button data-act="close">Back</button>
+        <button data-act="recal" class="ghost">Re-run signal check</button>
+      </div>
+      <p class="fine">Keyboard: <span class="kbd">R</span> re-check · <span class="kbd">L</span> this panel · <span class="kbd">D</span> demo mode.</p>
+    `);
+  }
+
+  function updateLab() {
+    const set = (id, v) => {
+      const e = $(id);
+      if (e) e.style.width = clamp(50 + v * 26, 0, 100).toFixed(1) + "%";
+    };
+    const setv = (id, v) => {
+      const e = $(id);
+      if (e) e.textContent = (v >= 0 ? "+" : "") + v.toFixed(1);
+    };
+    set("labB", engine.z.b); setv("labBv", engine.z.b);
+    set("labA", engine.z.a); setv("labAv", engine.z.a);
+    set("labT", engine.z.t); setv("labTv", engine.z.t);
+    set("labE", engine.z.e); setv("labEv", engine.z.e);
+    set("labAuto", engine.ctrl * 2); setv("labAutoV", engine.ctrl * 2);
+  }
+
+  // ======================================================================
+  //  Serial
+  // ======================================================================
+  let mode = null;               // "serial" | "demo" | null
+  let port = null;
+  let reader = null;
+  let reading = false;
+  let lastSampleTs = 0;
+  let lastLineAt = 0;
+  let warnShown = false;
+
+  function setStatus(text) {
+    const el = $("qualityVal");
+    if (el) el.textContent = text;
+  }
+
+  function linkLabel() {
+    if (mode === "serial") return "USB 115200";
+    if (mode === "demo") return "DEMO";
+    return "—";
+  }
+
+  async function disconnect() {
+    reading = false;
+    try { if (reader) await reader.cancel(); } catch (e) {}
+    reader = null;
+    try { if (port) await port.close(); } catch (e) {}
+    port = null;
+  }
+
+  async function connect() {
+    if (!serialAvailable()) return;
+    stopDemo();
+    await disconnect();
+    mode = null;
+
+    try {
+      port = await navigator.serial.requestPort();
+      await port.open({ baudRate: 115200 });
+      const decoder = new TextDecoderStream();
+      port.readable.pipeTo(decoder.writable).catch(() => {});
+      reader = decoder.readable.getReader();
+      mode = "serial";
+      reading = true;
+      lastSampleTs = performance.now();
+      lastLineAt = lastSampleTs;
+      warnShown = false;
+      $("qualityVal").textContent = "WAITING";
+      readLoop();
+      showCheck();
+    } catch (e) {
+      mode = null;
+      const msg = (e && e.message) ? e.message : String(e);
+      showOverlay(`
+        <h2>Could not open the port</h2>
+        <p class="warn">${msg}</p>
+        <p class="fine">Close the Arduino Serial Monitor / Serial Plotter — only one program can own the COM port. Then check the board is set to Arduino UNO, the sketch is uploaded, and the USB cable carries data.</p>
+        <div class="buttons">
+          <button data-act="connect">Try again</button>
+          <button data-act="demo" class="ghost">Demo mode</button>
+        </div>
+      `);
+    }
+  }
+
+  async function readLoop() {
+    let buf = "";
+    const dec = new TextDecoder();
+    try {
+      while (reading && reader) {
+        const r = await reader.read();
+        if (r.done) break;
+        const chunk = typeof r.value === "string" ? r.value : dec.decode(r.value, { stream: true });
+        buf += chunk;
+        const lines = buf.split(/\r?\n/);
+        buf = lines.pop();
+        for (let i = 0; i < lines.length; i++) feed(lines[i].trim());
+        if (buf.length > 2000) buf = "";
+      }
+    } catch (e) {
+      if (reading) {
+        showOverlay(`
+          <h2>Serial link lost</h2>
+          <p class="warn">${(e && e.message) ? e.message : String(e)}</p>
+          <p class="fine">Replug the UNO R3 and connect again.</p>
+          <div class="buttons"><button data-act="connect">Reconnect</button><button data-act="demo" class="ghost">Demo mode</button></div>
+        `);
+      }
+    } finally {
+      reader = null;
+    }
+  }
+
+  function feed(line) {
+    if (!line || line.charAt(0) === "#") return;
+
+    let s = null;
+    if (line.charAt(0) === "V" && line.charAt(1) === ",") {
+      const p = line.split(",");
+      if (p.length >= 8) {
+        s = {
+          beta: +p[1], alpha: +p[2], theta: +p[3], emg: +p[4],
+          art: +p[5], mains: clamp(+p[6] / 100, 0, 1), contact: +p[7]
+        };
+      }
+    } else {
+      // Older 09-bci-mindgame format: focus,beta,alpha,artifact,noise
+      const p = line.split(",");
+      if (p.length >= 5) {
+        s = {
+          beta: +p[1], alpha: +p[2], theta: 0, emg: 0,
+          art: +p[3], mains: 0, contact: 100
+        };
+      }
+    }
+    if (!s) return;
+    if (!isFinite(s.beta) || !isFinite(s.alpha)) return;
+    if (s.beta < 0 || s.alpha < 0) return;
+
+    ingest(s);
+  }
+
+  function ingest(s) {
+    const now = performance.now();
+    const dt = lastSampleTs ? clamp((now - lastSampleTs) / 1000, 0.01, 0.25) : 0.04;
+    lastSampleTs = now;
+    lastLineAt = now;
+
+    engine.push(s, dt);
+
+    if (check.active) {
+      const ph = PHASES[check.phase];
+      if (ph && now - check.t0 >= ph.from) {
+        check.samples[ph.key].push({
+          b: engine.z.b, a: engine.z.a, t: engine.z.t, e: engine.z.e
+        });
+      }
+    }
+  }
+
+  // ======================================================================
+  //  Demo mode
+  // ======================================================================
+  let demoTimer = null;
+  let demoHold = false;
+  let demoClench = false;
+  let demoLevel = 0;
+  let demoClenchLevel = 0;
+  let demoT = 0;
+
+  function stopDemo() {
+    if (demoTimer) { clearInterval(demoTimer); demoTimer = null; }
+    demoHold = false;
+    demoClench = false;
+  }
+
+  function startDemo() {
+    stopDemo();
+    stopTrainer();
+    if (mode === "serial") disconnect().catch(() => {});
+    mode = "demo";
+    engine.reset();
+    engine.mix = Object.assign({}, DEFAULTS);
+    engine.muscle = false;
+    G.on = false;
+    G.over = false;
+    demoLevel = 0;
+    demoClenchLevel = 0;
+    demoClench = false;
+    demoT = 0;
+    lastSampleTs = performance.now();
+    startDemoFeed();
+
+    showOverlay(`
+      <div class="eyebrow">DEMO MODE</div>
+      <h2>Practise the whole flow</h2>
+      <p class="lead">No hardware needed. <b>Hold the mouse button</b> (or <span class="kbd">space</span>) to simulate attention, and hold <span class="kbd">C</span> to simulate a jaw clench.</p>
+      <p class="fine">The signal check, the scored trainer and the game run here exactly as they do on the real board — only the signal is synthetic. Use this to learn the flow, then repeat it with the BioAmp plugged in.</p>
+      <div class="buttons">
+        <button data-act="startcheck">Run signal check</button>
+        <button data-act="trainer" class="ghost">Scored trainer</button>
+        <button data-act="start" class="ghost">Skip to the game</button>
+      </div>
+    `);
+  }
+
+  function startDemoFeed() {
+    if (demoTimer) clearInterval(demoTimer);
+    demoTimer = setInterval(() => {
+      demoT += 0.04;
+      demoLevel += ((demoHold ? 1 : 0) - demoLevel) * 0.10;
+      demoClenchLevel += ((demoClench ? 1 : 0) - demoClenchLevel) * 0.18;
+      const rnd = () => (Math.random() - 0.5);
+      const blink = (demoT % 4.2) < 0.18 ? 3.4 : 0;
+      ingest({
+        beta: 2.6 + demoLevel * 4.2 + rnd() * 0.12,
+        alpha: 4.6 - demoLevel * 2.2 + rnd() * 0.12,
+        theta: 2.2 + Math.sin(demoT * 0.4) * 0.12 + rnd() * 0.06,
+        emg: 0.8 + demoClenchLevel * 5.0 + rnd() * 0.05,
+        art: 0.55 + blink + Math.abs(rnd()) * 0.06,
+        mains: 0.06,
+        contact: 96
+      });
+    }, 40);
+  }
+
+  // ======================================================================
+  //  Actions
+  // ======================================================================
+  overlay.addEventListener("click", (e) => {
+    const el = e.target.closest("[data-act]");
+    if (!el) return;
+    const A = el.getAttribute("data-act");
+
+    if (A === "connect") connect();
+    else if (A === "demo") startDemo();
+    else if (A === "start") { G.over = false; startGame(); }
+    else if (A === "again") { G.over = false; startGame(); }
+    else if (A === "startcheck") showCheck();
+    else if (A === "trainer") startTrainer();
+    else if (A === "usemix") {
+      if (trainer.mix) { engine.mix = trainer.mix; engine.resp = trainer.resp; }
+      G.over = false;
+      startGame();
+    }
+    else if (A === "lab") showLab();
+    else if (A === "close") {
+      labOpen = false;
+      if (G.on && G.paused) { G.paused = false; hideOverlay(); }
+      else if (G.over) { labOpen = false; showRunSummary(); }
+      else if (!mode) { labOpen = false; showWelcome(); }
+      else { labOpen = false; showReady(false); }
+    }
+    else if (A === "recal") try { showCheck(); } catch (err) {}
+    else if (A === "skipcheck") {
+      check.active = false;
+      engine.mix = Object.assign({}, DEFAULTS);
+      if (mode === "demo") { G.over = false; startGame(); }
+      else { showReady(true); }
+    }
+    else if (A === "skipclench") {
+      check.phase = 2;
+      finishCheck();
+    }
+    else if (A === "muscle") {
+      engine.muscle = !engine.muscle;
+      store.set("muscle", engine.muscle ? "1" : "0");
+      showLab();
+    }
+  });
+
+  window.addEventListener("pointerdown", () => { if (mode === "demo") demoHold = true; });
+  window.addEventListener("pointerup", () => { demoHold = false; });
+  window.addEventListener("pointercancel", () => { demoHold = false; });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.code === "KeyC" && mode === "demo") demoClench = true;
+    if (e.code === "Space") {
+      // In demo mode space is the stand-in for attention — during a run, a
+      // signal check and the trainer alike.
+      if (mode === "demo" && (G.on || check.active || trainer.on)) {
+        e.preventDefault();
+        demoHold = true;
+      } else if (mode === "demo" && !overlay.classList.contains("show")) {
+        e.preventDefault();
+        startGame();
+      }
+    }
+    if (e.code === "KeyD" && mode === null) startDemo();
+    if (e.code === "KeyL" && mode !== null) showLab();
+    if (e.code === "KeyT" && mode !== null) startTrainer();
+    if (e.code === "KeyR" && mode !== null) showCheck();
+    if (e.code === "Escape" && G.on) { G.on = false; G.over = true; showOverlay(`
+      <h2>Paused</h2>
+      <p class="fine">The run is over — the ship stays where it stopped.</p>
+      <div class="buttons"><button data-act="again">Fly again</button><button data-act="lab" class="ghost">Signal lab</button></div>
+    `); }
+  });
+
+  window.addEventListener("keyup", (e) => {
+    if (e.code === "Space") demoHold = false;
+    if (e.code === "KeyC") demoClench = false;
+  });
+
+  if (serialAvailable()) {
+    navigator.serial.addEventListener("disconnect", (e) => {
+      if (mode === "serial" && (!port || e.target === port)) {
+        reading = false;
+        mode = null;
+        showOverlay(`
+          <h2>Arduino disconnected</h2>
+          <p class="fine">Plug it back in and connect again.</p>
+          <div class="buttons"><button data-act="connect">Reconnect</button></div>
+        `);
+      }
+    });
+  }
+
+  // ======================================================================
+  //  Main loop
+  // ======================================================================
+  let lastFrame = performance.now();
+  let clock = 0;
+
+  function frame(now) {
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastFrame) / 1000));
+    lastFrame = now;
+    clock += dt;
+
+    if (check.active) updateCheck(now);
+    if (trainer.on) updateTrainer(now, dt);
+
+    if (G.on && !G.paused) updateGame(dt);
+    else if (G.over) {
+      // keep particles alive after the run
+      for (let i = 0; i < G.parts.length; i++) {
+        const p = G.parts[i];
+        p.x += p.vx * dt; p.y += p.vy * dt;
+        p.vx *= 0.97; p.vy *= 0.97; p.life -= dt;
+      }
+      G.parts = G.parts.filter((p) => p.life > 0);
+      G.flash = Math.max(0, G.flash - dt * 1.6);
+      G.shake = Math.max(0, G.shake - dt * 26);
+    }
+
+    draw(dt, clock);
+    updateHud(now);
+
+    // Watchdog: connected but silent.
+    if (mode === "serial" && !warnShown && now - lastLineAt > 6000 && !check.active) {
+      warnShown = true;
+      showOverlay(`
+        <h2>No data</h2>
+        <p class="warn">The port is open but the Arduino is silent.</p>
+        <p class="fine">If you flashed the older 09-bci-mindgame sketch, this build still reads it, but the stream must be running. Otherwise re-upload <span class="kbd">10-mindglide.ino</span> and close any other serial program.</p>
+        <div class="buttons"><button data-act="connect">Reconnect</button><button data-act="demo" class="ghost">Demo mode</button></div>
+      `);
+    }
+
+    requestAnimationFrame(frame);
+  }
+
+  // ======================================================================
+  //  Boot
+  // ======================================================================
+  resize();
+  initStars();
+  window.addEventListener("resize", resize);
+  window.addEventListener("orientationchange", () => setTimeout(resize, 150));
+
+  $("best").textContent = String(G.best);
+  showWelcome();
+  requestAnimationFrame(frame);
+
+  // Expose a tiny surface for the desktop DSP check (harmless in normal use).
+  window.__mindglide = {
+    engine: engine, game: G, check: check, trainer: trainer,
+    startTrainer: startTrainer, TR: TR, PHASES: PHASES
+  };
+})();
+</script>
+</body>
+</html>
