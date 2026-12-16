@@ -1,0 +1,585 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>NeuroExplorer · Hand demo</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #050914; color: #e8f0ff; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #ui { position: fixed; inset: 24px; pointer-events: none; z-index: 10; display: flex; flex-direction: column; gap: 10px; }
+  #ui * { pointer-events: auto; }
+  .row { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  label { font-size: 11px; font-weight: 800; letter-spacing: 0.18em; color: #8ea3c4; text-transform: uppercase; }
+  .val { font-size: 20px; font-variant-numeric: tabular-nums; font-weight: 800; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; color: #3ff0c8; }
+  .val.fist { color: #ff6f8b; }
+  .bar { flex: 1; height: 10px; border-radius: 999px; background: rgba(142,163,196,0.14); border: 1px solid rgba(142,163,196,0.25); overflow: hidden; }
+  .fill { height: 100%; width: 0%; background: linear-gradient(90deg, #3ff0c8, #7ef7de); border-radius: 999px; transition: width 0.05s linear, background 0.2s linear; }
+  .fill.fist { background: linear-gradient(90deg, #ff6f8b, #ff9ea8); }
+  .status { font-size: 12px; font-weight: 800; letter-spacing: 0.14em; color: #8ea3c4; }
+  .status.fist { color: #ff6f8b; }
+  .controls { display: flex; gap: 10px; align-items: center; }
+  button { font-size: 12px; font-weight: 800; letter-spacing: 0.14em; padding: 6px 12px; border-radius: 8px; border: 1px solid rgba(63,240,200,0.35); background: rgba(63,240,200,0.08); color: #b9fff1; cursor: pointer; }
+  button:active { transform: translateY(1px); }
+  button.ghost { border-color: rgba(142,163,196,0.3); background: transparent; color: #8ea3c4; }
+  button.on { border-color: #ff6f8b; background: rgba(255,111,139,0.15); color: #ffb7c4; }
+  .hint { font-size: 11px; color: #8ea3c4; margin-top: 6px; }
+  .overlay { position: fixed; inset: 0; background: rgba(5,9,20,0.85); display: none; flex-direction: column; align-items: center; justify-content: center; z-index: 20; }
+  .overlay.show { display: flex; }
+  .overlay h2 { margin: 0 0 8px; font-size: 24px; }
+  .overlay p { color: #8ea3c4; font-size: 14px; margin: 0 0 14px; text-align: center; max-width: 420px; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="ui">
+  <div class="row">
+    <label>BETA</label>
+    <span class="val" id="betaVal">0.00</span>
+  </div>
+  <div class="row">
+    <label>CURL</label>
+    <div class="bar"><div class="fill" id="curlFill"></div></div>
+    <span class="val" id="curlVal">0%</span>
+  </div>
+  <div class="row">
+    <span class="status" id="status">Hand open</span>
+  </div>
+  <div class="controls">
+    <button id="btnConnect">Connect Serial</button>
+    <button id="btnDemo" class="ghost">Demo mode</button>
+    <button id="btnSim" class="ghost">Sim rise</button>
+  </div>
+  <div class="hint">Beta (13&ndash;25 Hz) rises with effort &rarr; hand curls into a fist</div>
+</div>
+<div id="overlay" class="overlay">
+  <div>
+    <h2 id="ovTitle">NeuroExplorer Hand</h2>
+    <p id="ovBody">No hardware needed. Use Demo mode or Sim rise to drive the hand, or connect the BioAmp via Web Serial.</p>
+    <div class="controls" style="margin-top:14px">
+      <button id="ovDemo">Demo mode</button>
+      <button id="ovConnect">Connect Serial</button>
+      <button id="ovClose" class="ghost">Close</button>
+    </div>
+  </div>
+</div>
+<script>
+  // Surface any module/import/runtime failure instead of a silent black screen.
+  function __showErr(msg) {
+    var o = document.getElementById('overlay');
+    var t = document.getElementById('ovTitle');
+    var b = document.getElementById('ovBody');
+    if (o && t && b) { t.textContent = 'Error'; b.textContent = msg; o.classList.add('show'); }
+  }
+  window.addEventListener('error', function (e) {
+    __showErr((e.message || 'script error') + (e.filename ? '  (' + e.filename.split('/').pop() + ':' + (e.lineno || 0) + ')' : ''));
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    __showErr(String((e.reason && e.reason.message) || e.reason));
+  });
+</script>
+<script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+// ============================ State ============================
+const state = {
+  beta: 0,
+  curlTarget: 0,
+  curl: 0,
+  mode: null,        // 'serial' | 'demo' | 'sim'
+  reading: false,
+  demoLevel: 0,
+  demoHold: false,
+  demoT: 0,
+  simLevel: 0,
+  simDir: 1
+};
+
+function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+
+// Adaptive beta normaliser (same idea as the game's SignalEngine): log-domain
+// z-score against a slow baseline, so it works whatever the absolute ADC scale
+// of the sketch / your own beta is. z = 0 at rest, positive when beta rises.
+const betaNorm = {
+  mu: null,
+  sd: 0.40,
+  z: 0,
+  reset() { this.mu = null; this.sd = 0.40; this.z = 0; },
+  update(beta, dt) {
+    const l = Math.log(Math.max(0, beta) + 0.02);
+    if (this.mu === null) { this.mu = l; this.z = 0; return 0; }
+    const z = (l - this.mu) / Math.max(0.13, this.sd);
+    this.z = clamp(z, -4, 4);
+    // baseline drops fast, rises slowly, so a sustained effort is not
+    // immediately "normalised away".
+    const tau = this.z > 0.5 ? 55 : 6;
+    this.mu += (l - this.mu) * Math.min(1, dt / tau);
+    this.sd += (Math.abs(l - this.mu) - this.sd) * Math.min(1, dt / 25);
+    return this.z;
+  }
+};
+
+function mapBetaToCurl(z) {
+  // z ~ 0 -> open, z ~ 2.2 -> full fist
+  return clamp(z / 2.2, 0, 1);
+}
+
+// ============================ Robotic hand model ============================
+// metalness = 1 relies on scene.environment for reflections.
+const MAT_METAL = new THREE.MeshStandardMaterial({ color: 0x9aa6b2, metalness: 1.0, roughness: 0.30 });
+const MAT_DARK  = new THREE.MeshStandardMaterial({ color: 0x1b2027, metalness: 1.0, roughness: 0.48 });
+const MAT_GLOW  = new THREE.MeshStandardMaterial({ color: 0x0a2a25, emissive: 0x3ff0c8, emissiveIntensity: 1.3, metalness: 0.3, roughness: 0.4 });
+
+// chamfered metal segment running y=0..len
+function seg(len, w, d, mat) {
+  const m = new THREE.Mesh(new RoundedBoxGeometry(w, len, d, 2, Math.min(w, d) * 0.16), mat);
+  m.position.y = len / 2;
+  m.castShadow = true;
+  m.receiveShadow = true;
+  return m;
+}
+
+// pivot pin lying along X at the joint origin
+function hinge(radius, width, mat) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, width, 20), mat);
+  m.rotation.z = Math.PI / 2;
+  m.castShadow = true;
+  m.receiveShadow = true;
+  return m;
+}
+
+function glowStrip(len, w, d) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, len, 0.012), MAT_GLOW);
+  m.position.set(0, len / 2, d / 2 + 0.006);
+  return m;
+}
+
+function tipCap(w, d, mat) {
+  const m = new THREE.Mesh(new RoundedBoxGeometry(w * 0.92, w * 0.6, d * 0.92, 2, w * 0.18), mat);
+  m.castShadow = true;
+  return m;
+}
+
+// one robotic finger: mcp -> pip -> dip, each phalanx a chamfered plate on a hinge pin
+function buildFinger(parent, base, lengths, widths, depths) {
+  const mcp = new THREE.Group();
+  mcp.position.copy(base);
+  parent.add(mcp);
+
+  mcp.add(hinge(widths[0] * 0.40, widths[0] * 1.22, MAT_DARK));
+  mcp.add(seg(lengths[0], widths[0], depths[0], MAT_METAL));
+  mcp.add(glowStrip(lengths[0] * 0.62, widths[0] * 0.42, depths[0]));
+
+  const pip = new THREE.Group();
+  pip.position.y = lengths[0];
+  mcp.add(pip);
+  pip.add(hinge(widths[1] * 0.40, widths[1] * 1.22, MAT_DARK));
+  pip.add(seg(lengths[1], widths[1], depths[1], MAT_METAL));
+  pip.add(glowStrip(lengths[1] * 0.62, widths[1] * 0.42, depths[1]));
+
+  const dip = new THREE.Group();
+  dip.position.y = lengths[1];
+  pip.add(dip);
+  dip.add(hinge(widths[2] * 0.40, widths[2] * 1.22, MAT_DARK));
+  dip.add(seg(lengths[2], widths[2], depths[2], MAT_METAL));
+
+  const cap = tipCap(widths[2], depths[2], MAT_DARK);
+  cap.position.y = lengths[2] + widths[2] * 0.22;
+  dip.add(cap);
+  const tipGlow = new THREE.Mesh(new THREE.SphereGeometry(widths[2] * 0.16, 12, 10), MAT_GLOW);
+  tipGlow.position.set(0, lengths[2] * 0.78, depths[2] * 0.5 + 0.01);
+  dip.add(tipGlow);
+
+  return { mcp, pip, dip, baseSpread: 0 };
+}
+
+// Robotic thumb: short metacarpal + two phalanges on a sweep(z)/tilt(x) rig so
+// it opposes across the palm instead of bending like a finger.
+function buildThumb(parent) {
+  const sweep = new THREE.Group();
+  sweep.position.set(0.32, -0.10, 0.12);
+  parent.add(sweep);
+  const tilt = new THREE.Group();
+  sweep.add(tilt);
+
+  tilt.add(hinge(0.06, 0.17, MAT_DARK));
+  tilt.add(seg(0.15, 0.16, 0.14, MAT_METAL));
+
+  const prox = new THREE.Group();
+  prox.position.y = 0.15;
+  tilt.add(prox);
+  prox.add(hinge(0.055, 0.15, MAT_DARK));
+  prox.add(seg(0.17, 0.145, 0.13, MAT_METAL));
+  prox.add(glowStrip(0.10, 0.06, 0.13));
+
+  const dist = new THREE.Group();
+  dist.position.y = 0.17;
+  prox.add(dist);
+  dist.add(hinge(0.05, 0.13, MAT_DARK));
+  dist.add(seg(0.14, 0.125, 0.115, MAT_METAL));
+
+  const cap = tipCap(0.125, 0.115, MAT_DARK);
+  cap.position.y = 0.14 + 0.125 * 0.22;
+  dist.add(cap);
+  const tipGlow = new THREE.Mesh(new THREE.SphereGeometry(0.02, 12, 10), MAT_GLOW);
+  tipGlow.position.set(0, 0.14 * 0.78, 0.115 * 0.5 + 0.01);
+  dist.add(tipGlow);
+
+  return { sweep, tilt, prox, dist };
+}
+
+function buildHand() {
+  const hand = new THREE.Group();
+
+  // main palm chassis
+  const palm = new THREE.Mesh(new RoundedBoxGeometry(0.86, 0.8, 0.28, 3, 0.06), MAT_METAL);
+  palm.castShadow = true;
+  palm.receiveShadow = true;
+  hand.add(palm);
+
+  // recessed dark face plate
+  const panel = new THREE.Mesh(new RoundedBoxGeometry(0.64, 0.58, 0.06, 3, 0.03), MAT_DARK);
+  panel.position.set(0, 0.02, 0.14);
+  panel.castShadow = true;
+  hand.add(panel);
+
+  // glowing hex core + bezel
+  const core = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.03, 6), MAT_GLOW);
+  core.rotation.x = Math.PI / 2;
+  core.position.set(0, 0.05, 0.17);
+  hand.add(core);
+  const coreRing = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.02, 10, 6), MAT_DARK);
+  coreRing.position.set(0, 0.05, 0.165);
+  hand.add(coreRing);
+
+  // panel seams
+  for (const y of [-0.20, 0.24]) {
+    const line = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.014, 0.014), MAT_DARK);
+    line.position.set(0, y, 0.16);
+    hand.add(line);
+  }
+
+  // wrist / forearm connector
+  const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.34, 24), MAT_METAL);
+  wrist.position.set(0, -0.62, 0);
+  wrist.castShadow = true;
+  hand.add(wrist);
+  const wristRing = new THREE.Mesh(new THREE.TorusGeometry(0.235, 0.03, 12, 28), MAT_DARK);
+  wristRing.rotation.x = Math.PI / 2;
+  wristRing.position.set(0, -0.50, 0);
+  hand.add(wristRing);
+  const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.30, 0.30, 0.08, 24), MAT_DARK);
+  flange.position.set(0, -0.80, 0);
+  hand.add(flange);
+
+  // four fingers along the top edge
+  const defs = [
+    { x: -0.30, y: 0.38, spread:  0.10, lengths: [0.20, 0.15, 0.12], widths: [0.125, 0.110, 0.098], depths: [0.12, 0.11, 0.10] }, // pinky
+    { x: -0.10, y: 0.40, spread:  0.04, lengths: [0.25, 0.19, 0.15], widths: [0.135, 0.120, 0.105], depths: [0.13, 0.12, 0.11] }, // ring
+    { x:  0.10, y: 0.41, spread:  0.00, lengths: [0.27, 0.21, 0.16], widths: [0.140, 0.125, 0.110], depths: [0.13, 0.12, 0.11] }, // middle
+    { x:  0.30, y: 0.40, spread: -0.04, lengths: [0.25, 0.19, 0.15], widths: [0.135, 0.120, 0.105], depths: [0.13, 0.12, 0.11] }  // index
+  ];
+  const fingers = defs.map((d) => {
+    const f = buildFinger(hand, new THREE.Vector3(d.x, d.y, 0.02), d.lengths, d.widths, d.depths);
+    f.baseSpread = d.spread;
+    return f;
+  });
+
+  const thumb = buildThumb(hand);
+  hand.thumb = thumb;
+
+  hand.fingers = fingers; // setCurl() reads hand.fingers
+  hand.glowMat = MAT_GLOW;
+  return { hand, palm, fingers };
+}
+
+// natural relaxed rest angles added on top of the curl amount
+const REST = { mcp: 0.05, pip: 0.06, dip: 0.05 };
+
+function setCurl(hand, c) {
+  // c in [0,1] : 0 open, 1 fist. Positive X rotation curls fingers toward +Z (camera).
+  const f = hand.fingers;
+  for (let i = 0; i < 4; i++) {
+    f[i].mcp.rotation.x = REST.mcp + c * 0.95;
+    f[i].pip.rotation.x = REST.pip + c * 1.55;
+    f[i].dip.rotation.x = REST.dip + c * 1.25;
+    f[i].mcp.rotation.z = f[i].baseSpread * (1 - c * 0.5);
+  }
+  // thumb: sweep across the palm and fold forward (opposition)
+  const t = hand.thumb;
+  t.sweep.rotation.z = -0.75 + c * 1.05;
+  t.tilt.rotation.x = 0.35 + c * 0.20;
+  t.prox.rotation.x = 0.12 + c * 0.15;
+  t.dist.rotation.x = 0.08 + c * 0.10;
+}
+
+// ============================ Scene ============================
+const stage = document.getElementById('stage');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x050914);
+scene.fog = new THREE.Fog(0x050914, 6, 20);
+
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 60);
+camera.position.set(0, 0.30, 3.6);
+camera.lookAt(0, 0.0, 0);
+
+const renderer = new THREE.WebGLRenderer({ canvas: stage, antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+
+// soft studio environment for realistic skin shading
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+const hemi = new THREE.HemisphereLight(0xbfd4ff, 0x1a2030, 0.5);
+scene.add(hemi);
+
+const key = new THREE.DirectionalLight(0xfff2e0, 2.4);
+key.position.set(3, 5, 4);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.camera.near = 0.5;
+key.shadow.camera.far = 20;
+key.shadow.camera.left = -3;
+key.shadow.camera.right = 3;
+key.shadow.camera.top = 3;
+key.shadow.camera.bottom = -3;
+key.shadow.bias = -0.0004;
+scene.add(key);
+
+const rim = new THREE.DirectionalLight(0x3ff0c8, 1.6);
+rim.position.set(-3, 2.5, -4);
+scene.add(rim);
+
+const fill = new THREE.DirectionalLight(0x8f7bff, 0.6);
+fill.position.set(-2, 0, 3);
+scene.add(fill);
+
+const { hand, fingers } = buildHand();
+scene.add(hand);
+
+// floor
+const floorGeo = new THREE.PlaneGeometry(40, 40);
+const floorMat = new THREE.MeshStandardMaterial({ color: 0x0b1224, roughness: 0.8, metalness: 0.1 });
+const floor = new THREE.Mesh(floorGeo, floorMat);
+floor.rotation.x = -Math.PI/2;
+floor.position.y = -1.0;
+floor.receiveShadow = true;
+scene.add(floor);
+
+hand.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+
+// ============================ UI ============================
+const betaEl = document.getElementById('betaVal');
+const curlFill = document.getElementById('curlFill');
+const curlEl = document.getElementById('curlVal');
+const statusEl = document.getElementById('status');
+const btnConnect = document.getElementById('btnConnect');
+const btnDemo = document.getElementById('btnDemo');
+const btnSim = document.getElementById('btnSim');
+const overlay = document.getElementById('overlay');
+const ovTitle = document.getElementById('ovTitle');
+const ovBody = document.getElementById('ovBody');
+const ovDemo = document.getElementById('ovDemo');
+const ovConnect = document.getElementById('ovConnect');
+const ovClose = document.getElementById('ovClose');
+
+function updateHUD() {
+  const curlPct = Math.round(state.curl * 100);
+  betaEl.textContent = state.beta.toFixed(2);
+  curlFill.style.width = curlPct + '%';
+  curlEl.textContent = curlPct + '%';
+  const isFist = state.curl > 0.6;
+  curlFill.classList.toggle('fist', isFist);
+  betaEl.classList.toggle('fist', isFist);
+  statusEl.classList.toggle('fist', isFist);
+  statusEl.textContent = isFist ? 'FIST' : 'Hand open';
+}
+
+function setMode(m) {
+  state.mode = m;
+  btnConnect.classList.toggle('on', m === 'serial');
+  btnDemo.classList.toggle('on', m === 'demo');
+  btnSim.classList.toggle('on', m === 'sim');
+  overlay.classList.remove('show');
+}
+
+function showOverlay(title, body) {
+  ovTitle.textContent = title;
+  ovBody.textContent = body;
+  overlay.classList.add('show');
+}
+
+// ============================ Input sources ============================
+function ingestSerialLine(line) {
+  if (!line || line.charAt(0) === '#') return;
+  let s = null;
+  if (line.charAt(0) === 'V' && line.charAt(1) === ',') {
+    // Current 10-mindglide.ino format: V,beta,alpha,theta,emg,artefact,mains,contact
+    const p = line.split(',');
+    if (p.length >= 8) {
+      s = { beta: +p[1], alpha: +p[2], theta: +p[3], emg: +p[4], art: +p[5], mains: clamp(+p[6]/100,0,1), contact: +p[7] };
+    }
+  } else {
+    // Older 09-bci-mindgame format: focus,beta,alpha,artifact,noise
+    const p = line.split(',');
+    if (p.length >= 5) {
+      s = { beta: +p[1], alpha: +p[2], theta: 0, emg: 0, art: +p[3], mains: 0, contact: 100 };
+    }
+  }
+  if (!s || !isFinite(s.beta) || s.beta < 0) return;
+  state.beta = s.beta;
+}
+
+let serialPort = null;
+let serialReader = null;
+
+async function connectSerial() {
+  if (!('serial' in navigator)) {
+    showOverlay('Web Serial not available', 'This browser does not support the Web Serial API. Use Demo mode or Sim rise instead.');
+    return;
+  }
+  try {
+    await disconnectSerial();
+    const port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 115200 });
+    serialPort = port;
+
+    const decoder = new TextDecoderStream();
+    port.readable.pipeTo(decoder.writable).catch(() => {});
+    serialReader = decoder.readable.getReader();
+
+    state.reading = true;
+    betaNorm.reset();
+    setMode('serial');
+    readSerialLoop();
+  } catch (e) {
+    showOverlay('Serial error', (e && e.message) ? e.message : String(e));
+  }
+}
+
+async function disconnectSerial() {
+  state.reading = false;
+  try { if (serialReader) { await serialReader.cancel(); serialReader.releaseLock(); } } catch (e) {}
+  serialReader = null;
+  try { if (serialPort) await serialPort.close(); } catch (e) {}
+  serialPort = null;
+}
+
+async function readSerialLoop() {
+  let buf = '';
+  try {
+    while (state.reading && serialReader) {
+      const { value, done } = await serialReader.read();
+      if (done) break;
+      buf += value;
+      const lines = buf.split(/\r?\n/);
+      buf = lines.pop();
+      for (const ln of lines) ingestSerialLine(ln.trim());
+      if (buf.length > 2000) buf = '';
+    }
+  } catch (e) {
+    if (state.reading) showOverlay('Serial link lost', (e && e.message) ? e.message : String(e));
+  }
+}
+
+function startDemo() {
+  disconnectSerial();
+  betaNorm.reset();
+  setMode('demo');
+  state.demoLevel = 0;
+  state.demoHold = false;
+  state.demoT = 0;
+}
+function startSim() {
+  disconnectSerial();
+  betaNorm.reset();
+  setMode('sim');
+  state.simLevel = 0;
+  state.simDir = 1;
+}
+
+let lastTs = performance.now();
+function tickInput(dt) {
+  if (state.mode === 'demo') {
+    state.demoT += dt;
+    state.demoLevel += ((state.demoHold ? 1 : 0) - state.demoLevel) * 0.10;
+    const rnd = () => (Math.random() - 0.5) * 0.2;
+    // realistic magnitude, similar to the sketch's arbitrary ADC units
+    state.beta = 6 + state.demoLevel * 14 + rnd();
+  } else if (state.mode === 'sim') {
+    state.simLevel += state.simDir * dt * 0.6;
+    if (state.simLevel > 1) { state.simLevel = 1; state.simDir = -1; }
+    if (state.simLevel < 0) { state.simLevel = 0; state.simDir = 1; }
+    state.beta = 6 + state.simLevel * 14;
+  }
+}
+
+// pointer hold for demo
+let hold = false;
+addEventListener('mousedown', () => { hold = true; if (state.mode === 'demo') state.demoHold = true; });
+addEventListener('mouseup', () => { hold = false; if (state.mode === 'demo') state.demoHold = false; });
+addEventListener('keydown', (e) => { if (e.code === 'Space') { e.preventDefault(); hold = true; if (state.mode === 'demo') state.demoHold = true; } });
+addEventListener('keyup', (e) => { if (e.code === 'Space') { hold = false; if (state.mode === 'demo') state.demoHold = false; } });
+
+btnConnect.addEventListener('click', connectSerial);
+btnDemo.addEventListener('click', startDemo);
+btnSim.addEventListener('click', startSim);
+ovDemo.addEventListener('click', startDemo);
+ovConnect.addEventListener('click', connectSerial);
+ovClose.addEventListener('click', () => overlay.classList.remove('show'));
+
+// ============================ Animation ============================
+function animate() {
+  requestAnimationFrame(animate);
+  const now = performance.now();
+  let dt = (now - lastTs) / 1000;
+  lastTs = now;
+  dt = clamp(dt, 0.01, 0.1);
+
+  tickInput(dt);
+
+  // adaptive z-score of beta, then map to curl (0 = open, 1 = fist)
+  const z = state.mode ? betaNorm.update(state.beta, dt) : 0;
+  state.curlTarget = mapBetaToCurl(z);
+  state.curl += (state.curlTarget - state.curl) * Math.min(1, dt * 6);
+
+  setCurl(hand, state.curl);
+
+  // accent glow brightens as the hand closes into a fist
+  if (hand.glowMat) hand.glowMat.emissiveIntensity = 0.8 + state.curl * 1.9;
+
+  // subtle idle float
+  hand.position.y = Math.sin(now * 0.0015) * 0.02;
+  hand.rotation.y = Math.sin(now * 0.001) * 0.03;
+
+  renderer.render(scene, camera);
+}
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+updateHUD();
+setInterval(updateHUD, 40);
+animate();
+</script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+*.o
+*.bin
+*_test
+__pycache__/
+.DS_Store
+Thumbs.db
+*.Zone.Identifier
+*:Zone.Identifier
+build/
+__pycache__/

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>MindGlide — a BioAmp brain game</title>
+<title>NeuroExplorer · MindGlide (Phase 2) — BioAmp BCI game</title>
 <style>
   :root {
     --bg: #050914;
@@ -796,7 +796,7 @@
 
     const span = engine.span;
     const tips = [];
-    if (mode === "serial" && engine.contact < 45) {
+    if ((mode === "serial" || mode === "ble" || mode === "bridge") && engine.contact < 45) {
       tips.push("The signal was weak. Re-check that REF is on an earlobe and the gel is still wet.");
     }
     if (span < 0.55) {
@@ -1109,7 +1109,7 @@
 
   function signalLabel() {
     if (mode === "demo") return { text: "DEMO", cls: "demo" };
-    if (mode !== "serial") return { text: "—", cls: "" };
+    if (mode !== "serial" && mode !== "ble" && mode !== "bridge") return { text: "—", cls: "" };
     if (engine.samples < 30) return { text: "WARMING", cls: "warn" };
     if (engine.contact < 35) return { text: "NO CONTACT", cls: "bad" };
     if (engine.contact < 62 || engine.mains > 0.5) return { text: "NOISY", cls: "warn" };
@@ -1190,6 +1190,7 @@
 
   function showWelcome() {
     const ok = serialAvailable();
+    const bleOk = bleAvailable();
     showOverlay(`
       <div class="eyebrow">BIOAMP EXG PILL · ARDUINO UNO R3</div>
       <h1>MINDGLIDE</h1>
@@ -1201,15 +1202,18 @@
         <div class="step"><b>4 · Play</b>Close the Arduino Serial Monitor, connect, then run the signal check</div>
       </div>
       <div class="buttons">
-        <button data-act="connect" ${ok ? "" : "disabled"}>Connect the BioAmp</button>
+        <button data-act="connect" ${ok ? "" : "disabled"}>Connect USB</button>
+        <button data-act="ble" ${bleOk ? "" : "disabled"} class="ghost">Bluetooth BLE</button>
+        <button data-act="bridge" ${bridgeAvailable() ? "" : "disabled"} class="ghost">Bluetooth bridge</button>
+        <button data-act="spp" ${ok ? "" : "disabled"} class="ghost">Bluetooth SPP</button>
         <button data-act="demo" class="ghost">Demo mode</button>
         <button data-act="trainer" class="ghost">Scored trainer</button>
         <button data-act="lab" class="ghost">Signal lab</button>
       </div>
       <p class="fine" style="margin-top:16px">
-        ${ok
-          ? "Uses the Web Serial API in Chrome or Edge. If Connect fails, run <span class=\"kbd\">serve.ps1</span> in the game folder and open <span class=\"kbd\">http://localhost:8000</span>."
-          : "This browser has no Web Serial support. Use Chrome or Edge on a desktop, or try Demo mode."}
+        ${(ok || bleOk || bridgeAvailable())
+          ? "USB and SPP use Web Serial at 115200/38400; BLE uses Web Bluetooth and looks for <span class=\"kbd\">NeuroExplorer</span>. If BLE drops on Windows, run <span class=\"kbd\">tools/ble_bridge.py</span> and use Bluetooth bridge. If Connect fails, run <span class=\"kbd\">serve.ps1</span> in the game folder and open <span class=\"kbd\">http://localhost:8000</span>."
+          : "This browser has no Web Serial or Web Bluetooth support. Use Chrome or Edge on a desktop, or try Demo mode."}
       </p>
       <p class="fine">A DIY neuroscience demo, not a medical device. Not for use while driving.</p>
     `);
@@ -1646,13 +1650,24 @@
   // ======================================================================
   //  Serial
   // ======================================================================
-  let mode = null;               // "serial" | "demo" | null
+  let mode = null;               // "serial" | "ble" | "bridge" | "demo" | null
   let port = null;
   let reader = null;
   let reading = false;
   let lastSampleTs = 0;
   let lastLineAt = 0;
   let warnShown = false;
+  let linkName = "";
+  let bleDevice = null;
+  let bleChar = null;
+  let bleBuf = "";
+  let bleRetry = 0;
+  let bleConnecting = false;
+  let bleBusy = false;
+  let bridgeSource = null;
+  let lastBaud = 115200;
+  let lastLabel = "USB 115200";
+  const bleDecoder = new TextDecoder();
 
   function setStatus(text) {
     const el = $("qualityVal");
@@ -1660,28 +1675,41 @@
   }
 
   function linkLabel() {
-    if (mode === "serial") return "USB 115200";
+    if (mode === "serial") return linkName || "USB 115200";
+    if (mode === "ble") return "BLE";
+    if (mode === "bridge") return "BT BRIDGE";
     if (mode === "demo") return "DEMO";
     return "—";
   }
 
   async function disconnect() {
     reading = false;
+    mode = null;
+    linkName = "";
     try { if (reader) await reader.cancel(); } catch (e) {}
     reader = null;
     try { if (port) await port.close(); } catch (e) {}
     port = null;
+    try { if (bleChar) bleChar.removeEventListener("characteristicvaluechanged", onBleValue); } catch (e) {}
+    bleChar = null;
+    bleBuf = "";
+    try { if (bleDevice && bleDevice.gatt.connected) bleDevice.gatt.disconnect(); } catch (e) {}
+    bleDevice = null;
+    try { if (bridgeSource) bridgeSource.close(); } catch (e) {}
+    bridgeSource = null;
   }
 
-  async function connect() {
+  async function connect(baudRate = 115200, label = "USB 115200") {
     if (!serialAvailable()) return;
     stopDemo();
     await disconnect();
-    mode = null;
+    lastBaud = baudRate;
+    lastLabel = label;
+    linkName = label;
 
     try {
       port = await navigator.serial.requestPort();
-      await port.open({ baudRate: 115200 });
+      await port.open({ baudRate });
       const decoder = new TextDecoderStream();
       port.readable.pipeTo(decoder.writable).catch(() => {});
       reader = decoder.readable.getReader();
@@ -1695,17 +1723,163 @@
       showCheck();
     } catch (e) {
       mode = null;
+      linkName = "";
       const msg = (e && e.message) ? e.message : String(e);
       showOverlay(`
         <h2>Could not open the port</h2>
         <p class="warn">${msg}</p>
         <p class="fine">Close the Arduino Serial Monitor / Serial Plotter — only one program can own the COM port. Then check the board is set to Arduino UNO, the sketch is uploaded, and the USB cable carries data.</p>
         <div class="buttons">
-          <button data-act="connect">Try again</button>
+          <button data-act="retry">Try again</button>
+          <button data-act="spp" class="ghost">Bluetooth SPP</button>
           <button data-act="demo" class="ghost">Demo mode</button>
         </div>
       `);
     }
+  }
+
+  function connectSpp() {
+    return connect(38400, "BT 38400");
+  }
+
+  function bridgeAvailable() {
+    return typeof EventSource !== "undefined";
+  }
+
+  async function connectBridge() {
+    if (!bridgeAvailable()) {
+      showOverlay(`
+        <h2>Bridge not available</h2>
+        <p class="fine">This browser has no EventSource support. Use Chrome or Edge.</p>
+        <div class="buttons"><button data-act="connect">Connect USB</button></div>
+      `);
+      return;
+    }
+    stopDemo();
+    await disconnect();
+    mode = "bridge";
+    reading = true;
+    lastSampleTs = performance.now();
+    lastLineAt = lastSampleTs;
+    warnShown = false;
+    $("qualityVal").textContent = "WAITING";
+    bridgeSource = new EventSource("http://127.0.0.1:8765/stream");
+    bridgeSource.onopen = () => { lastLineAt = performance.now(); };
+    bridgeSource.onmessage = (e) => {
+      if (e.data) feed(e.data.trim());
+    };
+    showCheck();
+  }
+
+  function bleAvailable() {
+    return typeof navigator !== "undefined" && "bluetooth" in navigator;
+  }
+
+  async function subscribeBle(device) {
+    bleConnecting = true;
+    try {
+      const server = await device.gatt.connect();
+      const service = await server.getPrimaryService(0xFFE0);
+      const ch = await service.getCharacteristic(0xFFE1);
+      ch.addEventListener("characteristicvaluechanged", onBleValue);
+      await ch.startNotifications();
+      if (!device.gatt.connected) throw new Error("Bluetooth link dropped while subscribing");
+      bleChar = ch;
+      bleBuf = "";
+      mode = "ble";
+      reading = true;
+      lastSampleTs = performance.now();
+      lastLineAt = lastSampleTs;
+      warnShown = false;
+      $("qualityVal").textContent = "WAITING";
+    } finally {
+      bleConnecting = false;
+    }
+  }
+
+  async function connectBle() {
+    if (bleBusy) return;
+    if (!bleAvailable()) {
+      showOverlay(`
+        <h2>Bluetooth not available</h2>
+        <p class="fine">This browser has no Web Bluetooth support. Use Chrome or Edge on a desktop, or connect over USB.</p>
+        <div class="buttons"><button data-act="connect">Connect USB</button></div>
+      `);
+      return;
+    }
+    bleBusy = true;
+    stopDemo();
+    await disconnect();
+    try {
+      bleDevice = await navigator.bluetooth.requestDevice({
+        filters: [{ namePrefix: "Neuro" }],
+        optionalServices: [0xFFE0]
+      });
+      bleDevice.addEventListener("gattserverdisconnected", onBleDisconnected);
+      bleRetry = 0;
+      await subscribeBle(bleDevice);
+      showCheck();
+    } catch (e) {
+      await disconnect().catch(() => {});
+      const msg = (e && e.message) ? e.message : String(e);
+      showOverlay(`
+        <h2>Could not open the Bluetooth link</h2>
+        <p class="warn">${msg}</p>
+        <p class="fine">Wake the module and make sure it advertises as <span class="kbd">NeuroExplorer</span>. On Windows, try pairing it in Bluetooth settings first. If Chrome still drops the link, run <span class="kbd">tools/ble_bridge.py</span> and use Bluetooth bridge.</p>
+        <div class="buttons">
+          <button data-act="ble">Try again</button>
+          <button data-act="bridge" class="ghost">Bluetooth bridge</button>
+          <button data-act="connect" class="ghost">Connect USB</button>
+        </div>
+      `);
+    } finally {
+      bleBusy = false;
+    }
+  }
+
+  function onBleValue(event) {
+    bleBuf += bleDecoder.decode(event.target.value);
+    const lines = bleBuf.split(/\r?\n/);
+    bleBuf = lines.pop();
+    for (let i = 0; i < lines.length; i++) feed(lines[i].trim());
+    if (bleBuf.length > 2000) bleBuf = "";
+  }
+
+  function onBleDisconnected() {
+    if (bleConnecting) return;
+    if (mode !== "ble" || !bleDevice) return;
+    reading = false;
+    bleChar = null;
+    const device = bleDevice;
+
+    const attempt = () => {
+      if (mode !== "ble" || bleDevice !== device) return;
+      if (bleRetry >= 3) {
+        try { if (device.gatt.connected) device.gatt.disconnect(); } catch (e) {}
+        mode = null;
+        bleDevice = null;
+        bleBuf = "";
+        showOverlay(`
+          <h2>Bluetooth link lost</h2>
+          <p class="fine">The module stayed out of range, lost power, or Windows dropped the notification link. Wake it and connect again, or run <span class="kbd">tools/ble_bridge.py</span> and use the bridge.</p>
+          <div class="buttons"><button data-act="ble">Reconnect BLE</button><button data-act="bridge" class="ghost">Bluetooth bridge</button><button data-act="demo" class="ghost">Demo mode</button></div>
+        `);
+        return;
+      }
+      bleRetry++;
+      showOverlay(`<h2>Bluetooth link lost</h2><p class="fine">Reconnecting (${bleRetry}/3)…</p>`);
+      setTimeout(async () => {
+        try {
+          await subscribeBle(device);
+          bleRetry = 0;
+          hideOverlay();
+        } catch (e) {
+          attempt();
+        }
+      }, 700);
+    };
+
+    attempt();
   }
 
   async function readLoop() {
@@ -1738,6 +1912,7 @@
 
   function feed(line) {
     if (!line || line.charAt(0) === "#") return;
+    if (line.charAt(0) === "R" && line.charAt(1) === ",") return;
 
     let s = null;
     if (line.charAt(0) === "V" && line.charAt(1) === ",") {
@@ -1802,7 +1977,7 @@
   function startDemo() {
     stopDemo();
     stopTrainer();
-    if (mode === "serial") disconnect().catch(() => {});
+    if (mode === "serial" || mode === "ble" || mode === "bridge") disconnect().catch(() => {});
     mode = "demo";
     engine.reset();
     engine.mix = Object.assign({}, DEFAULTS);
@@ -1858,6 +2033,10 @@
     const A = el.getAttribute("data-act");
 
     if (A === "connect") connect();
+    else if (A === "retry") connect(lastBaud, lastLabel);
+    else if (A === "spp") connectSpp();
+    else if (A === "ble") connectBle();
+    else if (A === "bridge") connectBridge();
     else if (A === "demo") startDemo();
     else if (A === "start") { G.over = false; startGame(); }
     else if (A === "again") { G.over = false; startGame(); }
@@ -1935,7 +2114,7 @@
         showOverlay(`
           <h2>Arduino disconnected</h2>
           <p class="fine">Plug it back in and connect again.</p>
-          <div class="buttons"><button data-act="connect">Reconnect</button></div>
+          <div class="buttons"><button data-act="retry">Reconnect</button><button data-act="ble" class="ghost">Bluetooth BLE</button></div>
         `);
       }
     });
@@ -1972,13 +2151,13 @@
     updateHud(now);
 
     // Watchdog: connected but silent.
-    if (mode === "serial" && !warnShown && now - lastLineAt > 6000 && !check.active) {
+    if ((mode === "serial" || mode === "ble" || mode === "bridge") && !warnShown && now - lastLineAt > 6000 && !check.active) {
       warnShown = true;
       showOverlay(`
         <h2>No data</h2>
-        <p class="warn">The port is open but the Arduino is silent.</p>
-        <p class="fine">If you flashed the older 09-bci-mindgame sketch, this build still reads it, but the stream must be running. Otherwise re-upload <span class="kbd">10-mindglide.ino</span> and close any other serial program.</p>
-        <div class="buttons"><button data-act="connect">Reconnect</button><button data-act="demo" class="ghost">Demo mode</button></div>
+        <p class="warn">The link is open but the Arduino is silent.</p>
+        <p class="fine">If you flashed the older 09-bci-mindgame sketch, this build still reads it, but the stream must be running. Otherwise re-upload <span class="kbd">10-mindglide.ino</span>, check module TX→D8 and RX→D9 (through a divider), and close any other serial program. For the bridge, run <span class="kbd">tools/ble_bridge.py</span> and keep it running.</p>
+        <div class="buttons"><button data-act="connect">Reconnect USB</button><button data-act="spp" class="ghost">Reconnect SPP</button><button data-act="ble" class="ghost">Reconnect BLE</button><button data-act="bridge" class="ghost">Reconnect bridge</button><button data-act="demo" class="ghost">Demo mode</button></div>
       `);
     }
 
@@ -1996,6 +2175,10 @@
   $("best").textContent = String(G.best);
   showWelcome();
   requestAnimationFrame(frame);
+
+  if (new URLSearchParams(location.search).get("bridge") === "1") {
+    connectBridge();
+  }
 
   // Expose a tiny surface for the desktop DSP check (harmless in normal use).
   window.__mindglide = {
