@@ -283,11 +283,11 @@ Pass criteria:
   reconnect button;
 - restarting the bridge resumes data without reloading the page.
 
-### 10.3 Signal graph page (`signal/`)
+### 10.3 EEG monitor page (`eeg/`)
 
 Procedure:
 
-1. Open `signal/index.html` in Chrome/Edge (or serve `signal/` on localhost).
+1. Open `eeg/index.html` in Chrome/Edge (or serve `eeg/` on localhost, e.g. `http://127.0.0.1:8765/eeg/`).
 2. Click **Demo**; confirm the raw waveform, band envelopes and HUD update.
 3. Click **Connect USB** at 115200; confirm both `R` and `V` data.
 4. Connect BLE or the bridge; confirm band envelopes update with no raw panel.
@@ -307,20 +307,28 @@ Pass criteria:
 - the page also accepts the older five-field game format;
 - no browser console errors on load, connect, disconnect or export.
 
-### 10.4 ECG monitor (`ecg/`)
+
+### 10.5 EEG parser, statistics and robot hand
 
 Procedure:
 
-1. Open `ecg/index.html` in Chrome/Edge (or serve `ecg/` on localhost).
-2. Click **Demo** and wait about 10 s.
-3. Connect USB, then BLE/bridge/SPP.
-4. Change window/gain/auto-scale/smooth, pause, resume, clear and export CSV.
+1. Start `tools/ble_bridge.py --hand-com COMx` with the HC-05 paired in Windows
+   Bluetooth settings; open `http://127.0.0.1:8765/eeg/`.
+2. Feed real or Demo telemetry and confirm the Signal parsing panel shows each
+   incoming line, increments R/V/bad counters and decodes the latest V packet.
+3. Confirm Window statistics updates raw count/mean/range/RMS/std, band means,
+   alpha/beta ratio, band shares, beta z/trend, packet bytes/age and quality.
+4. On the Robot hand card confirm the badge reads READY COMx; press Query, Open
+   and Fist and verify replies/position reports and hand movement.
+5. Arm auto-fist in Demo mode, hold Space (beta rises) and confirm F is sent
+   after the hold time; release and confirm O is sent after hysteresis.
+6. Try bad commands via `/hand?cmd=DROP` (400), stop the bridge (badge goes
+   NO BRIDGE) and unplug HC-05 (command logs error, port closes cleanly).
 
 Pass criteria:
 
-- Demo shows a regular ECG and locks to about 68 BPM with a plausible RR;
-- BPM/RR update from R peaks and reset after clear;
-- contact follows the `V` line;
-- raw rate is about 128 Hz on USB and 64 Hz on Bluetooth/bridge;
-- the waveform freezes on pause and the CSV has time, ADC and filtered columns;
-- no browser console errors on load, connect, disconnect or export.
+- parser counters match the stream and invalid lines are flagged, not plotted;
+- statistics update only from windowed samples and reset cleanly on Clear;
+- auto mode sends at most one F/O transition per beta crossing and opens the
+  hand if band data goes stale for 4 s;
+- no browser console errors on file://, bridge, or demo usage.

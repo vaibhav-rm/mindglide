@@ -114,9 +114,11 @@ Keep the expensive log at the rate the UI/game needs (10–25 Hz), not 256 Hz.
 - No full framebuffer, no per-frame `clear()` in a steady-state page.
 
 ### `menu.h/.cpp`
-Four entries (MindGlide, Beta Trainer, EEG Monitor, About), UP/DOWN/OK
-navigation, About page text. Menu item strings live in flash. Selection
-changes redraw only the affected rows.
+Five entries (EEG Monitor, Sensor Check, Hand Control, Wireless Info, About),
+UP/DOWN/OK navigation, About page text. MindGlide and Beta Trainer stay in the
+browser apps. Hand Control sends O/F over the D8/D9 serial module when it is an
+HC-05 paired to the robot hand. Menu item strings live in flash. Selection changes redraw only
+the affected rows.
 
 ### `beta_trainer.h/.cpp`
 State machine:

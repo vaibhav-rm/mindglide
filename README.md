@@ -44,7 +44,7 @@ Current prototype uses:
 | EEG electrodes | Establish contact with the scalp |
 | 1.3-inch OLED | Displays device interface and signal information |
 | 3 tactile buttons | Navigate the device menu |
-| HC-05 Bluetooth | Intended wireless communication module |
+| HC-05 Bluetooth | Wireless module for the hand and direct device link |
 | 3D-printed NeuroExplorer headset | Wearable mount for electrodes/electronics |
 | 3D-printed robotic arm/hand | Physical actuation demo driven by the signal pipeline |
 
@@ -140,20 +140,20 @@ Importantly, beta activity is not a direct measurement of concentration or inten
 
 ## 5. The standalone NeuroExplorer device
 
-We also wanted the device to function independently of a laptop. The planned OLED interface includes:
+We also wanted the device to work without a laptop for signal checks and setup. The current OLED interface is:
 
 ```text
 NEUROEXPLORER
-BCI SYSTEM · READY
+SIG CLEAN 96%
 
-01  MindGlide Game
-02  Beta Trainer
-03  EEG Monitor
-04  About Device
-05  Exit
+01  EEG Monitor
+02  Sensor Check
+03  Hand Control
+04  Wireless Info
+05  About Device
 ```
 
-The standalone interface is intended to support MindGlide, Beta Trainer, live EEG monitoring, device information, and exit functionality. We also explored HC-05 Bluetooth connectivity for wireless signal transmission; current firmware/web tooling includes USB telemetry plus Bluetooth/BLE bridge paths.
+The standalone interface focuses on acquisition, diagnostics and direct hand control: live band envelopes, electrode contact/mains/raw-ADC checks, a beta-driven hand page and the Bluetooth/USB settings used by the PC bridge. MindGlide and the scored Beta Trainer now live in the browser apps (`game/` and `eeg/`) instead of duplicating them on the small OLED. The About screen shows **NEUROEXPLORER** and **Team NERVEGEAR**. HC-05 Bluetooth is used for the robot hand through the PC bridge; see the EEG monitor section above.
 
 ## 6. What makes NeuroExplorer interesting?
 
@@ -186,12 +186,11 @@ The long-term vision is to explore alternative computer interaction for people w
 
 | Path | Purpose |
 | --- | --- |
-| `10-mindglide/` | Arduino firmware (sampling, DSP, OLED/menu/game/trainer, telemetry) |
+| `10-mindglide/` | Arduino firmware (sampling, DSP, OLED menu, telemetry) |
 | `game/` | MindGlide browser demo (Phase 2) |
-| `signal/` | Live raw waveform + band envelope graph |
-| `ecg/` | ECG monitor demo (ECG electrode placement) |
+| `eeg/` | EEG monitor: live waveform, parser, statistics, robot-hand control |
 | `hand-site/` | Robotic hand web demo |
-| `tools/` | BLE bridge and host-side DSP tests |
+| `tools/` | BLE bridge, HC-05 master setup sketch, and host-side DSP tests |
 | `3d prints/` | STL files for headset and robotic arm/hand |
 | `docs/images/` | Project images/renders used in README |
 
@@ -200,7 +199,7 @@ The long-term vision is to explore alternative computer interaction for people w
 1. Wire BioAmp EXG Pill: `VCC -> 5V`, `GND -> GND`, `OUT -> A0`.
 2. Place electrodes: `IN+` forehead midline, `IN-` behind one earlobe, `REF` behind the other earlobe (REF is not Arduino GND).
 3. Open `10-mindglide/10-mindglide.ino`, set `MAINS_HZ` to `50` or `60`, upload to Arduino Uno.
-4. Close Serial Monitor and open a front end in Chrome/Edge (`game/`, `signal/`, `ecg/`, or `hand-site/`).
+4. Close Serial Monitor and open a front end in Chrome/Edge (`game/`, `eeg/`, or `hand-site/`).
 
 Local server (if needed):
 
@@ -209,6 +208,118 @@ cd game
 powershell -ExecutionPolicy Bypass -File .\serve.ps1
 # open http://localhost:8000/
 ```
+
+
+## EEG monitor and robot-hand control
+
+The `eeg/` page is a live BCI workbench: raw EEG waveform, band envelopes,
+live stream parser (shows each `R`/`V` line and the decoded fields), window
+statistics (mean/RMS/std, band shares, alpha/beta ratio, beta z-score, packet
+health) and a Robot Hand panel.
+
+The signal path is:
+
+```
+EEG board (BLE or HC-05 SPP) -> tools/ble_bridge.py -> browser beta z-score
+                              -> bridge /hand?cmd=F|O -> HC-05 COM port -> Arduino hand
+```
+
+Setup on Windows:
+
+```powershell
+# one-time serial support for the HC-05 COM ports
+C:\Python315\python.exe -m pip install pyserial
+
+# pair the HC-05s in Windows Bluetooth settings first, then list COM ports
+C:\Python315\python.exe "$env:USERPROFILE\ble_bridge.py" --list-ports
+
+# Option A: original BLE EEG module + hand HC-05 SPP
+C:\Python315\python.exe "$env:USERPROFILE\ble_bridge.py" --hand-com COM11
+
+# Option B: HC-05 EEG headset over Classic SPP + hand HC-05 SPP
+C:\Python315\python.exe "$env:USERPROFILE\ble_bridge.py" --eeg-com COM10 --eeg-baud 38400 --hand-com COM11
+
+# open the EEG monitor (auto-connects to the local bridge)
+# http://127.0.0.1:8765/eeg/
+```
+
+`--eeg-com` disables BLE and reads telemetry from that SPP port; the headset
+HC-05 must be a slave at 38400 (use the `slave` command in the setup sketch),
+while the hand HC-05 stays a slave at 9600. Windows may create more than one
+SPP COM port per paired module; use the one carrying data. Without `--eeg-com`
+the bridge uses BLE (`NeuroExplorer`, FFE0/FFE1). Keep the bridge window open
+and use the page at port 8765 so it connects automatically.
+
+The hand firmware in the sibling `robothand` project (`robothand.ino` /
+`robothand_hwserial.ino`) accepts newline-terminated commands at 9600 baud:
+`O` open, `F` fist, `T n` toggle finger, `S n p` set finger, `P a b c d e` set
+all five, `?` report position. In the EEG page, arm **Auto-fist on beta rise**,
+keep still to set the baseline, and the page sends `F` when the beta z-score
+stays above the threshold and `O` when it falls below threshold minus 0.4.
+Manual Open/Fist/Query buttons work whether or not auto mode is armed.
+
+Without `--hand-com` the bridge still serves the EEG page and `/stream`; the
+hand card shows `NO COM` until the bridge is restarted with a COM port.
+
+### Direct device → hand control (no PC at runtime)
+
+The hand firmware already accepts `O`/`F` over Bluetooth, so the Android app in
+`../robothand` can control it directly over HC-05 SPP — no hand reflash is
+needed. The NeuroExplorer OLED can also drive it directly when its D8/D9 module
+is an HC-05:
+
+- Configure the hand HC-05 as a slave at 9600 and the EEG HC-05 as a master
+  bound to the hand address at 38400. This pairing/AT setup is one-time and
+  needs a serial terminal (PC or phone serial app), not a PC at runtime.
+- Flash the current `10-mindglide` firmware; the hand firmware and Android app
+  stay unchanged.
+- Open **Hand Control** on the OLED: it records a 5 s baseline, then sends `F`
+  when beta z rises above 1.0 and `O` when it falls below 0.6. UP opens, DOWN
+  fists, OK exits and opens the hand.
+- While Hand Control is active, EEG Bluetooth telemetry is paused so only hand
+  commands go over the link. When the HC-05 is a master bound to the hand, use
+  USB for browser telemetry; the Bluetooth link stays dedicated to the hand.
+
+#### Configure the EEG HC-05 as master
+
+Temporarily flash `tools/hc05_eeg_master/hc05_eeg_master.ino` to the
+NeuroExplorer Arduino. It uses the existing D8/D9 module socket:
+
+| HC-05 pin | Connection |
+| --- | --- |
+| VCC / GND | 5V / GND |
+| TXD | Arduino D8 |
+| RXD | D9 through a 1k/2k divider: D9 → 1k → RXD, RXD → 2k → GND |
+| EN / KEY | 3.3V during AT setup (or hold the module button) |
+
+Power-cycle the HC-05 with EN/KEY HIGH, open Serial Monitor at **115200** with
+**Both NL & CR**, and run:
+
+```text
+info
+scan
+master 98D3:31:049D3C
+```
+
+Replace the address with the hand HC-05 address from `scan` (or its previous AT
+session). `master` sets the EEG HC-05 name to `NeuroExplorer`, password `1234`,
+local UART to `38400`, `CMODE=0`, `BIND` to the hand address and `ROLE=1`. It
+tries `AT+PSWD=1234` before the quoted form because some clone firmware rejects
+quotes with `FAIL`. The hand is expected to be a slave at 9600 with password
+`1234`; change `DEVICE_PIN` in the sketch if yours differs. Power off, release
+EN/KEY, power both boards on, then re-flash `10-mindglide/10-mindglide.ino`.
+While the module is bound to the hand, use USB for browser telemetry.
+
+To use the EEG HC-05 with the PC bridge instead, run `slave` in the same setup
+sketch. It writes name `NeuroExplorer`, PIN `1234`, UART `38400`, `CMODE=1`,
+`ROLE=0`; then power-cycle, pair it in Windows Bluetooth, and start the bridge
+with `--eeg-com <port> --hand-com <port>`.
+
+Caveat: the module originally on the EEG board was detected as BLE
+(`NeuroExplorer`, FFE0/FFE1). The bridge supports that BLE mode by default. If
+an HC-05 is fitted instead, configure it as a slave and use `--eeg-com`; an
+HC-05 configured as a master is dedicated to the hand and cannot feed the PC
+bridge.
 
 ## Build & tests
 

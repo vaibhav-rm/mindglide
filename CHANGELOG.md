@@ -6,6 +6,123 @@ runtime free memory.
 
 ## [Unreleased]
 
+### 2026-12-18 — HC-05 setup utility and SPP EEG bridge source
+
+**Tools (`tools/hc05_eeg_master/`, `tools/ble_bridge.py`)**
+- Added a temporary Arduino sketch for the NeuroExplorer board that configures
+  its D8/D9 HC-05 as either a Classic SPP master bound to the robot hand or a
+  slave for PC telemetry. Serial commands: `info`, `scan`, `master <address>`,
+  `slave`, and raw `AT...` forwarding.
+- `master` sets name, PIN, EEG UART 38400, `CMODE=0`, `BIND` and `ROLE=1`,
+  with address normalization from `AA:BB:CC` or `AA,BB,CC` forms. `slave` sets
+  name, PIN, UART 38400, `CMODE=1` and `ROLE=0` for PC pairing.
+- Password setup tries the unquoted form first, then the quoted form for clone
+  firmware; `FAIL` responses are detected directly instead of timing out.
+- Added `--eeg-com` / `--eeg-baud` to the bridge: when given, it reads
+  `V`/`R` telemetry from a Classic SPP COM port and disables BLE, so both
+  headset and hand can run over Bluetooth with separate paired HC-05 modules.
+  Bleak is now optional when `--eeg-com` is used.
+- Documented the forgotten D8/D9 wiring: module TXD → D8, D9 → 1k/2k divider →
+  RXD, EN/KEY → 3.3V during setup; power-cycle and re-flash `10-mindglide`
+  afterward.
+- Utility sketch compiles for `arduino:avr:uno`: 9,076 bytes flash, 685 bytes
+  SRAM. Bridge passes `py_compile` and `--help`.
+
+### 2026-12-17 — OLED menu and device branding
+
+**Firmware (`10-mindglide/`)**
+- Removed MindGlide and Beta Trainer from the OLED menu; both remain available
+  in the browser (`game/` has MindGlide + scored trainer, `eeg/` has the live
+  workbench and robot-hand controls).
+- New OLED menu: EEG Monitor, Sensor Check, Hand Control, Wireless Info, About
+  Device. Sensor Check shows contact, mains, latest raw ADC, sample rate and a
+  contact/noise hint; Wireless Info lists the BT/USB/HC-05 baud rates.
+- Added on-device Hand Control for a direct HC-05-to-HC-05 link: 5 s baseline,
+  beta-z trigger/release with hysteresis, manual UP=open/DOWN=fist, and OK exits
+  while opening the hand. This path needs no PC at runtime and leaves the hand
+  firmware and Android SPP app unchanged. Bluetooth telemetry is paused while
+  the page is active so only commands are sent to the hand.
+- Direct mode requires the EEG module to be an HC-05 (Classic SPP). The module
+  previously detected on this board was BLE (FFE0/FFE1), which cannot pair with
+  an HC-05; in that case the PC bridge or a module swap is required.
+- Changed the OLED heading from MINDGLIDE to NEUROEXPLORER and the About screen
+  now credits **TEAM NERVEGEAR** instead of an individual name.
+- Removed the now-unreachable OLED game/trainer/calibration code. AVR build:
+  21,264 bytes flash (65%) and 1,303 bytes SRAM (63%), down from 23,458 /
+  1,486.
+
+### 2026-12-17 — EEG insights, stream parser and robot-hand control
+
+**Browser (`eeg/`)**
+- Added a live signal-parsing panel: incoming `R`/`V` stream log, line
+  counters, invalid-line detection and a decoded-field view of the latest `V`
+  packet (tokens and parsed values for all eight fields).
+- Added window statistics: raw sample count/mean/min-max/RMS/std, band means,
+  alpha/beta ratio, relative band shares, muscle/blink share, adaptive beta
+  z-score and trend, plus line/byte/age/contact/mains packet health.
+- Added BCI reference panels (signal pipeline, band table, beta-to-fist
+  explanation) and a Robot Hand card with beta threshold, hysteresis/debounce,
+  auto-arm mode, manual Open/Fist/Query/reset controls and command log.
+
+**Bridge (`tools/ble_bridge.py`)**
+- Added HC-05 robot-hand endpoint: `GET /hand?cmd=...` validates and writes
+  newline-terminated commands to the configured serial port (pyserial),
+  `GET /hand/status` reports configuration/ports, and `--hand-com COMx`,
+  `--hand-baud`, `--list-ports` and `NEURO_HAND_COM` are supported.
+- Hand commands are allowlisted (`O`, `F`, `T n`, `S n p`, `P ...`, `?`),
+  serial errors are closed and reported as JSON, and CORS/OPTIONS handling lets
+  the page call the local hand endpoint.
+
+### 2026-12-16 — Bridge reconnect hardening
+
+- Bounded `connect`, `start_notify` and `disconnect` with timeouts so a wedged
+  BLE notification setup can no longer hang the bridge forever; retries now use
+  exponential backoff and report repeated fast drops with a power-cycle hint.
+- Added an 8 s data watchdog: a connection that stops delivering telemetry is
+  torn down and reconnected automatically.
+- Suppressed `WinError 10053` tracebacks when a browser closes an SSE/page
+  connection (normal EventSource reconnect).
+- After two failed connects, falls back to scanning for the device by name
+  instead of retrying only the cached address; scan errors are logged and
+  retried instead of crashing the bridge.
+
+### 2026-12-16 — EEG-only redesign
+
+**Browser (`eeg/`, `game/`)**
+- Replaced `signal/` with `eeg/index.html`, redesigned as a clean, light
+  professional EEG monitor: raw EEG trace, band envelope chart, Alpha/Theta/
+  Beta readouts and Muscle/Blink artifact rows, signal-quality meters, display
+  controls and session info.
+- Removed `ecg/` and all ECG pages, routes and documentation; the project is
+  strictly EEG/brainwave focused.
+
+**Bridge (`tools/ble_bridge.py`)**
+- Serves `/eeg/` and `/game/`; `/`, `/signal/` and legacy `/ecg/` redirect to
+  `/eeg/`. Root discovery now checks for `eeg/index.html`.
+
+### 2026-12-16 — Web Bluetooth 2 s drop: bridge auto-fallback
+
+**Browser (`eeg/`, `game/`)**
+- `connectBle()` now probes `http://127.0.0.1:8765/health` first: if the local
+  bridge is running, the page uses it directly instead of Web Bluetooth.
+- When a Web Bluetooth link drops within 3 seconds of connecting (the Windows
+  immediate-disconnect symptom), the page probes the bridge and switches to it
+  automatically; otherwise it retries the same GATT device up to 3 times.
+- Bridge connections no longer depend on a deferred promise; the failure toast
+  tells the user to unpair `NeuroExplorer` in Windows Bluetooth settings or
+  start `tools/ble_bridge.py`.
+
+**Bridge (`tools/ble_bridge.py`)**
+- Optional `--pair` flag attempts `client.pair()` after connecting; off by
+  default so the previously verified bridge path is unchanged.
+- Now also serves the pages itself: `/` redirects to `/eeg/`, and
+  `/eeg/`, `/game/` return the HTML. Code running on port 8765 auto-connects
+  its bridge transport on load, so starting the bridge and opening
+  `http://127.0.0.1:8765/eeg/` shows the live EEG monitor directly.
+- Page lookup checks the explicit `--root` folder, the current directory and
+  the script's project folder; a missing page returns which root it searched
+  instead of a bare `not found`.
+
 ### 2026-12-16 — OLED menu redesign, raw waveform stream and desktop signal graph
 
 **Firmware**
@@ -19,21 +136,13 @@ runtime free memory.
   stack buffer, so the SRAM budget is effectively unchanged.
 
 **Browser**
-- Added `signal/index.html`: a standalone live graph with a raw ADC waveform
-  (128 Hz USB / 64 Hz Bluetooth), five band envelopes, contact/mains meters,
-  sample-rate and packet counters, a 2–60 s window, per-band toggles,
-  pause/clear, and CSV export for bands and raw samples.
+- Added the EEG monitor page (originally `signal/index.html`, now `eeg/index.html`): a live raw ADC waveform (128 Hz USB / 64 Hz Bluetooth), five band envelopes, contact/mains meters, sample-rate and packet counters, a 2–60 s window, per-band toggles, pause/clear, and CSV export for bands and raw samples.
 - Supports USB, BLE (`NeuroExplorer` FFE0/FFE1), Bluetooth SPP, the
   `tools/ble_bridge.py` SSE bridge, and a no-hardware demo mode.
-- Added `ecg/index.html`: a dedicated ECG monitor with an ECG-paper grid,
-  baseline-wander removal, adaptive R-peak detection, BPM/RR readout, contact
-  display, window/gain/smoothing controls and CSV export over the same
-  transports.
-- Ported the game's BLE hardening to `signal/` and `ecg/`: `bleBusy` and
+- Ported the game's BLE hardening to the EEG page and `game/`: `bleBusy` and
   `bleConnecting` guards plus three automatic resubscribe attempts after a
   `gattserverdisconnected`, instead of leaving a dead link.
-- Documented the `R` line, the signal page, the ECG page and their controls in
-  `README.md`.
+- Documented the `R` line, the EEG page and its controls in `README.md`.
 
 ### 2026-12-14 — Bluetooth telemetry and reconnect handling
 

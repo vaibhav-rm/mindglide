@@ -1664,6 +1664,7 @@
   let bleRetry = 0;
   let bleConnecting = false;
   let bleBusy = false;
+  let bleConnectedAt = -1;
   let bridgeSource = null;
   let lastBaud = 115200;
   let lastLabel = "USB 115200";
@@ -1746,6 +1747,22 @@
     return typeof EventSource !== "undefined";
   }
 
+  async function probeBridge() {
+    if (typeof fetch !== "function") return false;
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 800) : 0;
+    try {
+      const r = await fetch("http://127.0.0.1:8765/health",
+        ctrl ? { cache: "no-store", signal: ctrl.signal } : { cache: "no-store" });
+      if (!r.ok) return false;
+      return (await r.text()).trim().toLowerCase() === "ok";
+    } catch (e) {
+      return false;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   async function connectBridge() {
     if (!bridgeAvailable()) {
       showOverlay(`
@@ -1786,6 +1803,7 @@
       if (!device.gatt.connected) throw new Error("Bluetooth link dropped while subscribing");
       bleChar = ch;
       bleBuf = "";
+      bleConnectedAt = performance.now();
       mode = "ble";
       reading = true;
       lastSampleTs = performance.now();
@@ -1799,6 +1817,10 @@
 
   async function connectBle() {
     if (bleBusy) return;
+    if (await probeBridge() && bridgeAvailable()) {
+      await connectBridge();
+      return;
+    }
     if (!bleAvailable()) {
       showOverlay(`
         <h2>Bluetooth not available</h2>
@@ -1825,7 +1847,7 @@
       showOverlay(`
         <h2>Could not open the Bluetooth link</h2>
         <p class="warn">${msg}</p>
-        <p class="fine">Wake the module and make sure it advertises as <span class="kbd">NeuroExplorer</span>. On Windows, try pairing it in Bluetooth settings first. If Chrome still drops the link, run <span class="kbd">tools/ble_bridge.py</span> and use Bluetooth bridge.</p>
+        <p class="fine">Wake the module and make sure it advertises as <span class="kbd">NeuroExplorer</span>. If it connects then drops after ~2 s on Windows, remove/unpair it in Windows Bluetooth settings and disable power saving for the Bluetooth adapter. For a stable link, run <span class="kbd">tools/ble_bridge.py</span> and use Bluetooth bridge.</p>
         <div class="buttons">
           <button data-act="ble">Try again</button>
           <button data-act="bridge" class="ghost">Bluetooth bridge</button>
@@ -1851,9 +1873,18 @@
     reading = false;
     bleChar = null;
     const device = bleDevice;
+    const fastDrop = bleConnectedAt >= 0 && (performance.now() - bleConnectedAt < 3000);
+    let bridgeChecked = false;
 
-    const attempt = () => {
+    const attempt = async () => {
       if (mode !== "ble" || bleDevice !== device) return;
+      if (fastDrop && !bridgeChecked) {
+        bridgeChecked = true;
+        if (await probeBridge() && bridgeAvailable()) {
+          await connectBridge();
+          return;
+        }
+      }
       if (bleRetry >= 3) {
         try { if (device.gatt.connected) device.gatt.disconnect(); } catch (e) {}
         mode = null;
@@ -1861,7 +1892,7 @@
         bleBuf = "";
         showOverlay(`
           <h2>Bluetooth link lost</h2>
-          <p class="fine">The module stayed out of range, lost power, or Windows dropped the notification link. Wake it and connect again, or run <span class="kbd">tools/ble_bridge.py</span> and use the bridge.</p>
+          <p class="fine">The module stayed out of range, lost power, or Windows dropped the notification link after ~2 s. Remove/unpair it in Windows Bluetooth settings, or run <span class="kbd">tools/ble_bridge.py</span> and use the bridge.</p>
           <div class="buttons"><button data-act="ble">Reconnect BLE</button><button data-act="bridge" class="ghost">Bluetooth bridge</button><button data-act="demo" class="ghost">Demo mode</button></div>
         `);
         return;
@@ -2176,7 +2207,8 @@
   showWelcome();
   requestAnimationFrame(frame);
 
-  if (new URLSearchParams(location.search).get("bridge") === "1") {
+  if (new URLSearchParams(location.search).get("bridge") === "1" ||
+      location.port === "8765") {
     connectBridge();
   }
 

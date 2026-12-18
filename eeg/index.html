@@ -1,0 +1,1660 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>NeuroExplorer — EEG Monitor</title>
+<style>
+  :root {
+    --bg: #f3f5f7;
+    --surface: #ffffff;
+    --surface-muted: #f8fafb;
+    --border: #dce1e7;
+    --border-soft: #e8ecf0;
+    --ink: #17212b;
+    --muted: #5c6775;
+    --faint: #7d8896;
+    --accent: #1f5f8b;
+    --accent-hover: #184d71;
+    --accent-weak: #e8f1f7;
+    --good: #1c7a4b;
+    --good-bg: #e7f4ed;
+    --warn: #946200;
+    --warn-bg: #fdf4dc;
+    --bad: #b02a1e;
+    --bad-bg: #fbeae7;
+    --radius: 10px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 14px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page { max-width: 1280px; margin: 0 auto; padding: 20px 24px 32px; display: flex; flex-direction: column; gap: 14px; }
+
+  /* Header */
+  .app-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+  .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .logo { width: 32px; height: 32px; border-radius: 8px; background: var(--accent); display: flex; align-items: center; justify-content: center; flex: none; }
+  .logo svg { display: block; }
+  .brand h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
+  .brand p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+  .status-group { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+  .badge {
+    display: inline-flex; align-items: center; padding: 4px 9px; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+    font-size: 11px; font-weight: 600; white-space: nowrap;
+  }
+  .badge.good { color: var(--good); background: var(--good-bg); border-color: #bfe0cd; }
+  .badge.warn { color: var(--warn); background: var(--warn-bg); border-color: #ecd9a4; }
+  .badge.bad  { color: var(--bad); background: var(--bad-bg); border-color: #edc2bc; }
+
+  /* Toolbar */
+  .toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+  .toolbar-group { display: flex; flex-wrap: wrap; gap: 6px; }
+  .btn {
+    appearance: none; font: inherit; font-size: 12.5px; font-weight: 500;
+    padding: 7px 12px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--surface); color: var(--ink); cursor: pointer; white-space: nowrap;
+  }
+  .btn:hover { background: var(--surface-muted); border-color: #c7cdd6; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .btn.on { background: var(--accent-weak); border-color: var(--accent); color: var(--accent); }
+
+  /* Layout */
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; align-items: start; }
+  .main-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .side-col { display: flex; flex-direction: column; gap: 14px; }
+
+  /* Panels */
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+  .panel-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 14px; border-bottom: 1px solid var(--border-soft); }
+  .panel-header h2 { margin: 0; font-size: 13.5px; font-weight: 600; }
+  .panel-meta { font-family: var(--mono); font-size: 11.5px; color: var(--faint); white-space: nowrap; }
+  .canvas-wrap { position: relative; height: 240px; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; font-size: 13px; color: var(--faint); pointer-events: none; }
+  .empty.hide { display: none; }
+
+  /* Cards */
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; }
+  .card h3 { margin: 0 0 10px; font-size: 11.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .hint { margin: -4px 0 10px; font-size: 11.5px; color: var(--faint); }
+
+  /* Bands */
+  .band-row { display: grid; grid-template-columns: 16px 10px 1fr auto; align-items: center; gap: 8px; padding: 6px 0; cursor: pointer; font-size: 13px; }
+  .band-row input { margin: 0; accent-color: var(--accent); width: 14px; height: 14px; }
+  .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  .swatch.beta { background: #2b6f8a; }
+  .swatch.alpha { background: #4c5fa6; }
+  .swatch.theta { background: #a06b1f; }
+  .swatch.emg { background: #b0465c; }
+  .swatch.art { background: #6b7280; }
+  .band-name small { color: var(--faint); font-size: 11.5px; margin-left: 4px; }
+  .band-value { font-family: var(--mono); font-size: 12px; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .band-divider { margin: 8px 0 4px; padding-top: 8px; border-top: 1px solid var(--border-soft); font-size: 11px; color: var(--faint); }
+
+  /* Quality */
+  .quality-row { display: grid; grid-template-columns: 76px 1fr 52px; align-items: center; gap: 8px; padding: 5px 0; font-size: 12.5px; color: var(--muted); }
+  .track { height: 6px; border-radius: 3px; background: #e9edf2; overflow: hidden; }
+  .fill { height: 100%; width: 0%; border-radius: 3px; background: var(--accent); transition: width 0.15s linear; }
+  .fill.warn { background: #b8860b; }
+  .quality-row .num { font-family: var(--mono); font-size: 11.5px; text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; }
+
+  /* Display */
+  .field { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--muted); margin: 4px 0 10px; }
+  select { font: inherit; font-size: 12.5px; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; }
+  .checkbox { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 13px; color: var(--ink); cursor: pointer; }
+  .checkbox input { accent-color: var(--accent); width: 14px; height: 14px; margin: 0; }
+
+  /* Session */
+  .kv-row { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; font-size: 12.5px; color: var(--muted); }
+  .kv-row + .kv-row { border-top: 1px solid var(--border-soft); }
+  .kv-row b { font-family: var(--mono); font-weight: 500; font-size: 12px; color: var(--ink); }
+
+  /* Footer */
+  .app-footer { padding-top: 12px; border-top: 1px solid var(--border); font-size: 12px; color: var(--faint); line-height: 1.6; }
+  .app-footer code, .kbd { font-family: var(--mono); font-size: 11.5px; padding: 1px 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--muted); }
+
+  /* Toast */
+  #toast {
+    position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 8px);
+    max-width: min(560px, calc(100vw - 32px)); padding: 10px 14px; border-radius: 8px;
+    background: #1f2933; color: #fff; font-size: 13px; line-height: 1.45;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.2);
+    opacity: 0; pointer-events: none; transition: opacity 0.15s, transform 0.15s; z-index: 50;
+  }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+  #toast.bad { background: #7f1d1d; }
+
+  /* Insights */
+  .insights { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 14px; align-items: start; }
+  .insight-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .parser-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); }
+  .stream-wrap { padding: 12px 14px; border-right: 1px solid var(--border-soft); min-width: 0; }
+  .decoded-wrap { padding: 12px 14px; min-width: 0; }
+  .subhead { display: flex; justify-content: space-between; gap: 10px; font-size: 11px; color: var(--faint); margin-bottom: 6px; }
+  .parser-stream { height: 236px; overflow: auto; background: var(--surface-muted); border: 1px solid var(--border-soft); border-radius: 6px; padding: 6px 8px; font-family: var(--mono); font-size: 11px; line-height: 1.55; color: var(--faint); }
+  .pline { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+  .pline.r { color: #1f4e79; }
+  .pline.v { color: #1c6b62; }
+  .pline.bad { color: var(--bad); }
+  .pline.comment { color: var(--faint); }
+  .decoded-line { font-family: var(--mono); font-size: 11px; color: var(--muted); background: var(--surface-muted); border: 1px solid var(--border-soft); border-radius: 6px; padding: 6px 8px; overflow-wrap: anywhere; min-height: 31px; }
+  .field-grid { display: grid; grid-template-columns: 1fr auto auto; gap: 5px 10px; margin: 10px 0 8px; font-size: 12px; align-items: baseline; }
+  .fg-name { color: var(--muted); }
+  .fg-token { font-family: var(--mono); color: var(--faint); }
+  .fg-val { font-family: var(--mono); color: var(--ink); text-align: right; font-variant-numeric: tabular-nums; }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+  .card-head h3 { margin: 0; }
+  .hand-readout { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0 8px; }
+  .hand-readout div { border: 1px solid var(--border-soft); border-radius: 6px; padding: 6px 8px; display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--muted); }
+  .hand-readout strong { font-family: var(--mono); font-size: 13px; color: var(--ink); }
+  .hand-readout strong.fist { color: var(--bad); }
+  .z-track { position: relative; height: 8px; background: #e9edf2; border-radius: 4px; overflow: hidden; }
+  .z-fill { height: 100%; width: 0%; background: var(--accent); border-radius: 4px; transition: width 0.1s linear; }
+  .z-fill.fist { background: var(--bad); }
+  .z-threshold { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--muted); left: 60%; }
+  .range-field { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 8px; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+  .range-field input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); }
+  .range-field b { font-family: var(--mono); color: var(--ink); font-size: 12px; }
+  .hand-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 10px 0; }
+  .hand-log { font-family: var(--mono); font-size: 11px; line-height: 1.5; color: var(--muted); background: var(--surface-muted); border: 1px solid var(--border-soft); border-radius: 6px; padding: 6px 8px; min-height: 34px; max-height: 76px; overflow: auto; white-space: pre-wrap; }
+  .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; }
+  .stat-block h4 { margin: 0 0 5px; font-size: 10.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .stat-block .kv-row { font-size: 12px; padding: 3px 0; }
+  .guide-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .pipeline { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--muted); line-height: 1.55; }
+  .pipeline li + li { margin-top: 5px; }
+  .pipeline b { color: var(--ink); font-weight: 600; }
+  .band-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .band-table th { text-align: left; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--faint); font-weight: 600; padding: 0 0 6px; }
+  .band-table td { padding: 5px 0; border-top: 1px solid var(--border-soft); color: var(--muted); vertical-align: top; }
+  .band-table td:first-child { color: var(--ink); font-weight: 600; white-space: nowrap; padding-right: 8px; }
+
+  @media (max-width: 1080px) {
+    .insights { grid-template-columns: 1fr; }
+    .insight-side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 760px) {
+    .parser-grid { grid-template-columns: 1fr; }
+    .stream-wrap { border-right: 0; border-bottom: 1px solid var(--border-soft); }
+    .insight-side { grid-template-columns: 1fr; }
+    .guide-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 980px) {
+    .layout { grid-template-columns: 1fr; }
+    .side-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 640px) {
+    .page { padding: 14px 12px 24px; }
+    .side-col { grid-template-columns: 1fr; }
+    .canvas-wrap { height: 200px; }
+    .brand h1 { font-size: 16px; }
+    .toolbar { padding: 8px; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="app-header">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="2 12 6 12 8 6 11 18 14 9 16 14 18 12 22 12"/></svg>
+      </div>
+      <div>
+        <h1>NeuroExplorer</h1>
+        <p>EEG monitor &middot; BioAmp EXG Pill &middot; Arduino UNO R3</p>
+      </div>
+    </div>
+    <div class="status-group">
+      <span class="badge" id="linkBadge">OFFLINE</span>
+      <span class="badge" id="sigBadge">NO SIGNAL</span>
+    </div>
+  </header>
+
+  <div class="toolbar">
+    <div class="toolbar-group">
+      <button data-act="connect" class="btn primary">Connect USB</button>
+      <button data-act="ble" class="btn">Bluetooth BLE</button>
+      <button data-act="spp" class="btn">Bluetooth SPP</button>
+      <button data-act="bridge" class="btn">Bluetooth bridge</button>
+      <button data-act="demo" class="btn">Demo</button>
+    </div>
+    <div class="toolbar-group">
+      <button data-act="pause" class="btn" id="pauseBtn">Pause</button>
+      <button data-act="clear" class="btn">Clear</button>
+      <button data-act="csv-bands" class="btn">Export bands</button>
+      <button data-act="csv-raw" class="btn">Export raw</button>
+      <button data-act="disconnect" class="btn">Disconnect</button>
+    </div>
+  </div>
+
+  <main class="layout">
+    <section class="main-col">
+      <article class="panel">
+        <div class="panel-header">
+          <h2>Raw EEG</h2>
+          <span class="panel-meta" id="rawMeta">no samples</span>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="rawCanvas"></canvas>
+          <div class="empty" id="rawEmpty">Connect the board or start Demo mode.</div>
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-header">
+          <h2>Band envelopes</h2>
+          <span class="panel-meta" id="bandMeta">no samples</span>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="bandCanvas"></canvas>
+          <div class="empty" id="bandEmpty">Waiting for band telemetry&hellip;</div>
+        </div>
+      </article>
+    </section>
+
+    <aside class="side-col">
+      <section class="card">
+        <h3>EEG bands</h3>
+        <p class="hint">Envelope amplitude in arbitrary units</p>
+        <label class="band-row"><input type="checkbox" data-band="alpha" checked><span class="swatch alpha"></span><span class="band-name">Alpha <small>8&ndash;12 Hz</small></span><span class="band-value" id="lvAlpha">&mdash;</span></label>
+        <label class="band-row"><input type="checkbox" data-band="theta" checked><span class="swatch theta"></span><span class="band-name">Theta <small>4&ndash;8 Hz</small></span><span class="band-value" id="lvTheta">&mdash;</span></label>
+        <label class="band-row"><input type="checkbox" data-band="beta" checked><span class="swatch beta"></span><span class="band-name">Beta <small>13&ndash;25 Hz</small></span><span class="band-value" id="lvBeta">&mdash;</span></label>
+        <div class="band-divider">Artifacts</div>
+        <label class="band-row"><input type="checkbox" data-band="emg" checked><span class="swatch emg"></span><span class="band-name">Muscle <small>26&ndash;45 Hz</small></span><span class="band-value" id="lvEmg">&mdash;</span></label>
+        <label class="band-row"><input type="checkbox" data-band="art" checked><span class="swatch art"></span><span class="band-name">Blink / eye <small>1&ndash;5 Hz</small></span><span class="band-value" id="lvArt">&mdash;</span></label>
+      </section>
+
+      <section class="card">
+        <h3>Signal quality</h3>
+        <div class="quality-row"><span>Contact</span><div class="track"><div class="fill" id="contactBar"></div></div><span class="num" id="contactVal">&mdash;</span></div>
+        <div class="quality-row"><span>Mains hum</span><div class="track"><div class="fill warn" id="mainsBar"></div></div><span class="num" id="mainsVal">&mdash;</span></div>
+        <div class="quality-row"><span>Raw rate</span><div class="track"><div class="fill" id="rawRateBar"></div></div><span class="num" id="rawRateVal">0 Hz</span></div>
+        <div class="quality-row"><span>Band rate</span><div class="track"><div class="fill" id="bandRateBar"></div></div><span class="num" id="bandRateVal">0 Hz</span></div>
+      </section>
+
+      <section class="card">
+        <h3>Display</h3>
+        <label class="field"><span>Time window</span>
+          <select id="windowSel">
+            <option value="2">2 s</option>
+            <option value="5">5 s</option>
+            <option value="10" selected>10 s</option>
+            <option value="20">20 s</option>
+            <option value="30">30 s</option>
+            <option value="60">60 s</option>
+          </select>
+        </label>
+        <label class="checkbox"><input type="checkbox" id="autoScale" checked> Auto-scale raw signal</label>
+        <label class="checkbox"><input type="checkbox" id="normalize" checked> Normalize each band</label>
+      </section>
+
+      <section class="card">
+        <h3>Session</h3>
+        <div class="kv-row"><span>Link</span><b id="linkVal">&mdash;</b></div>
+        <div class="kv-row"><span>Packets</span><b id="packetVal">0</b></div>
+        <div class="kv-row"><span>Last data</span><b id="lastVal">&mdash;</b></div>
+        <div class="kv-row"><span>Status</span><b id="statusVal">idle</b></div>
+      </section>
+    </aside>
+  </main>
+
+  <section class="insights">
+    <article class="panel parser-panel">
+      <div class="panel-header">
+        <h2>Signal parsing</h2>
+        <span class="panel-meta" id="parserMeta">0 lines</span>
+      </div>
+      <div class="parser-grid">
+        <div class="stream-wrap">
+          <div class="subhead"><span>Incoming stream</span><span id="parserCounts">R 0 &middot; V 0 &middot; bad 0</span></div>
+          <div class="parser-stream" id="parserStream">Waiting for telemetry&hellip;</div>
+        </div>
+        <div class="decoded-wrap">
+          <div class="subhead"><span>Decoded V packet</span><span id="parserFormat">&mdash;</span></div>
+          <div class="decoded-line" id="decodedRaw">No V packet yet</div>
+          <div class="field-grid">
+            <span class="fg-name">Beta</span><span class="fg-token" id="ptBeta">&mdash;</span><span class="fg-val" id="pvBeta">&mdash;</span>
+            <span class="fg-name">Alpha</span><span class="fg-token" id="ptAlpha">&mdash;</span><span class="fg-val" id="pvAlpha">&mdash;</span>
+            <span class="fg-name">Theta</span><span class="fg-token" id="ptTheta">&mdash;</span><span class="fg-val" id="pvTheta">&mdash;</span>
+            <span class="fg-name">Muscle</span><span class="fg-token" id="ptEmg">&mdash;</span><span class="fg-val" id="pvEmg">&mdash;</span>
+            <span class="fg-name">Blink / eye</span><span class="fg-token" id="ptArt">&mdash;</span><span class="fg-val" id="pvArt">&mdash;</span>
+            <span class="fg-name">Mains hum</span><span class="fg-token" id="ptMains">&mdash;</span><span class="fg-val" id="pvMains">&mdash;</span>
+            <span class="fg-name">Contact</span><span class="fg-token" id="ptContact">&mdash;</span><span class="fg-val" id="pvContact">&mdash;</span>
+          </div>
+          <p class="hint">Field order: <code>V,beta,alpha,theta,muscle,blink,mains,contact</code>. Raw lines are <code>R,&lt;adc&gt;</code>.</p>
+        </div>
+      </div>
+    </article>
+
+    <div class="insight-side">
+      <article class="card hand-card">
+        <div class="card-head">
+          <h3>Robot hand</h3>
+          <span class="badge" id="handBadge">CHECKING</span>
+        </div>
+        <p class="hint">Beta z-score &rarr; local bridge &rarr; HC-05 &rarr; Arduino hand.</p>
+        <div class="hand-readout">
+          <div><span>Hand</span><strong id="handState">OPEN</strong></div>
+          <div><span>Beta z</span><strong id="handZ">0.00</strong></div>
+        </div>
+        <div class="z-track"><div class="z-fill" id="handZBar"></div><div class="z-threshold" id="handThresholdMark"></div></div>
+        <label class="range-field">
+          <span>Fist threshold (z)</span><b id="handThresholdVal">1.4</b>
+          <input id="handThreshold" type="range" min="0.6" max="3" step="0.1" value="1.4">
+        </label>
+        <label class="checkbox"><input type="checkbox" id="handAuto"> Arm auto-fist on beta rise</label>
+        <div class="hand-buttons">
+          <button class="btn" data-act="hand-open">Open</button>
+          <button class="btn" data-act="hand-fist">Fist</button>
+          <button class="btn" data-act="hand-query">Query</button>
+          <button class="btn" data-act="hand-reset">Reset baseline</button>
+        </div>
+        <div class="hand-log" id="handLog">Start the bridge with --hand-com COMx to enable the hand.</div>
+      </article>
+
+      <article class="card stats-card">
+        <h3>Window statistics</h3>
+        <p class="hint" id="statsMeta">10 s window &middot; ADC counts / a.u.</p>
+        <div class="stat-grid">
+          <div class="stat-block">
+            <h4>Raw EEG</h4>
+            <div class="kv-row"><span>Samples</span><b id="stRawN">0</b></div>
+            <div class="kv-row"><span>Mean</span><b id="stRawMean">&mdash;</b></div>
+            <div class="kv-row"><span>Min &ndash; max</span><b id="stRawRange">&mdash;</b></div>
+            <div class="kv-row"><span>RMS</span><b id="stRawRms">&mdash;</b></div>
+            <div class="kv-row"><span>Std dev</span><b id="stRawStd">&mdash;</b></div>
+          </div>
+          <div class="stat-block">
+            <h4>Band means</h4>
+            <div class="kv-row"><span>Beta</span><b id="stBetaMean">&mdash;</b></div>
+            <div class="kv-row"><span>Alpha</span><b id="stAlphaMean">&mdash;</b></div>
+            <div class="kv-row"><span>Theta</span><b id="stThetaMean">&mdash;</b></div>
+            <div class="kv-row"><span>Alpha / beta</span><b id="stAlphaBeta">&mdash;</b></div>
+            <div class="kv-row"><span>Share &beta;/&alpha;/&theta;</span><b id="stBandShare">&mdash;</b></div>
+            <div class="kv-row"><span>Muscle / blink</span><b id="stArtShare">&mdash;</b></div>
+            <div class="kv-row"><span>Beta z</span><b id="stBetaZ">&mdash;</b></div>
+            <div class="kv-row"><span>Trend</span><b id="stBetaTrend">&mdash;</b></div>
+          </div>
+          <div class="stat-block">
+            <h4>Packet health</h4>
+            <div class="kv-row"><span>Lines total</span><b id="stLines">0</b></div>
+            <div class="kv-row"><span>Raw / band</span><b id="stLineSplit">0 / 0</b></div>
+            <div class="kv-row"><span>Invalid</span><b id="stBadLines">0</b></div>
+            <div class="kv-row"><span>Bytes</span><b id="stBytes">0</b></div>
+            <div class="kv-row"><span>Last data</span><b id="stAge">&mdash;</b></div>
+          </div>
+          <div class="stat-block">
+            <h4>Signal quality</h4>
+            <div class="kv-row"><span>Contact avg</span><b id="stContactAvg">&mdash;</b></div>
+            <div class="kv-row"><span>Mains avg</span><b id="stMainsAvg">&mdash;</b></div>
+            <div class="kv-row"><span>Raw rate</span><b id="stRawRate">0 Hz</b></div>
+            <div class="kv-row"><span>Band rate</span><b id="stBandRate">0 Hz</b></div>
+            <div class="kv-row"><span>Link</span><b id="stLink">&mdash;</b></div>
+          </div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section class="guide-grid">
+    <article class="card">
+      <h3>Signal pipeline</h3>
+      <ol class="pipeline">
+        <li><b>Electrodes</b> pick up microvolt-level brain and muscle activity; the BioAmp EXG Pill amplifies and biases it around mid-supply.</li>
+        <li><b>Arduino ADC</b> samples A0 at 256 Hz (Timer1 ISR) into a ring buffer: 10-bit counts from 0 to 1023.</li>
+        <li><b>Firmware DSP</b> runs a 50/60 Hz notch and band-pass filters for alpha, theta, beta, muscle (26&ndash;45 Hz) and blink (1&ndash;5 Hz), then smooths each envelope.</li>
+        <li><b>Telemetry</b> sends <code>V,beta,alpha,theta,muscle,blink,mains,contact</code> at 25 Hz on USB / 15 Hz on Bluetooth, plus raw <code>R,&lt;adc&gt;</code> at 128 Hz / 64 Hz.</li>
+        <li><b>Browser</b> parses each line, draws the traces, computes window statistics and can drive the hand when beta rises.</li>
+      </ol>
+    </article>
+
+    <article class="card">
+      <h3>EEG band reference</h3>
+      <table class="band-table">
+        <thead><tr><th>Band</th><th>Range</th><th>Usually reflects</th></tr></thead>
+        <tbody>
+          <tr><td>Blink / eye</td><td>1&ndash;5 Hz</td><td>Eye blinks and slow eye movement; fast, large artifact.</td></tr>
+          <tr><td>Theta</td><td>4&ndash;8 Hz</td><td>Drowsiness, inward focus, some memory load.</td></tr>
+          <tr><td>Alpha</td><td>8&ndash;12 Hz</td><td>Relaxed wakefulness, eyes closed; falls with effort.</td></tr>
+          <tr><td>Beta</td><td>13&ndash;25 Hz</td><td>Active thinking, focused motor effort; used for the hand trigger.</td></tr>
+          <tr><td>Muscle</td><td>26&ndash;45 Hz</td><td>Jaw/forehead EMG; often contaminates beta, so keep still.</td></tr>
+        </tbody>
+      </table>
+      <p class="hint">Delta (&lt;4 Hz) and gamma (&gt;45 Hz) are not streamed by this firmware. Values are relative envelope amplitudes, not calibrated microvolts.</p>
+    </article>
+
+    <article class="card">
+      <h3>From beta rise to a fist</h3>
+      <ol class="pipeline">
+        <li>The page normalizes beta as <b>z = (log(beta) &minus; baseline) / spread</b>, so it adapts to your resting level.</li>
+        <li>Arming resets the baseline and opens the hand. Keep still briefly while the baseline settles.</li>
+        <li>When z crosses the <b>fist threshold</b> and stays there, the page sends <code>F</code> to the bridge.</li>
+        <li>The bridge writes <code>F\n</code> to the HC-05 COM port; the hand firmware drives all five servos to 100%.</li>
+        <li>When z falls below threshold &minus; 0.4, the page sends <code>O</code> to reopen the hand. Hysteresis and a short hold prevent chatter.</li>
+      </ol>
+      <p class="hint">Muscle tension and blinks can also raise beta. Calibrate with electrodes attached and the jaw relaxed; this is a research demo, not a medical device.</p>
+    </article>
+  </section>
+
+  <footer class="app-footer">
+    USB carries raw EEG at 128 Hz (<code>R</code> lines) and band envelopes at 25 Hz (<code>V</code> lines).
+    The Bluetooth bridge carries raw EEG at 64 Hz and bands at 15 Hz.
+    Signal values are relative, not calibrated microvolts. Research and demonstration tool, not a medical device.
+  </footer>
+</div>
+
+<div id="toast"></div>
+
+<script>
+(() => {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+  const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+
+  const BANDS = [
+    { key: "beta",  color: "#2b6f8a", label: "Beta" },
+    { key: "alpha", color: "#4c5fa6", label: "Alpha" },
+    { key: "theta", color: "#a06b1f", label: "Theta" },
+    { key: "emg",   color: "#b0465c", label: "Muscle" },
+    { key: "art",   color: "#6b7280", label: "Blink / eye" }
+  ];
+
+  const state = {
+    mode: null,
+    link: "",
+    reading: false,
+    paused: false,
+    viewNow: performance.now(),
+    raw: [],
+    bands: [],
+    rawCount: 0,
+    bandCount: 0,
+    rawRate: 0,
+    bandRate: 0,
+    packets: 0,
+    lastRawAt: 0,
+    lastBandAt: 0,
+    lastContact: null,
+    lastMains: null,
+    windowSec: 10,
+    autoScale: true,
+    normalize: true,
+    enabled: { beta: true, alpha: true, theta: true, emg: true, art: true }
+  };
+
+  const betaNorm = {
+    mu: null,
+    sd: 0.40,
+    z: 0,
+    reset() { this.mu = null; this.sd = 0.40; this.z = 0; },
+    update(beta, dt) {
+      const l = Math.log(Math.max(0, beta) + 0.02);
+      if (this.mu === null) { this.mu = l; this.z = 0; return 0; }
+      const z = (l - this.mu) / Math.max(0.13, this.sd);
+      this.z = clamp(z, -4, 4);
+      const tau = this.z > 0.5 ? 55 : 6;
+      this.mu += (l - this.mu) * Math.min(1, dt / tau);
+      this.sd += (Math.abs(l - this.mu) - this.sd) * Math.min(1, dt / 25);
+      return this.z;
+    }
+  };
+
+  const parser = {
+    total: 0, raw: 0, band: 0, bad: 0, comments: 0, bytes: 0,
+    lines: [], dirty: false, lastVLine: "", lastVParts: null, legacy: false
+  };
+
+  const hand = {
+    auto: false, threshold: 1.4, release: 0.9, holdMs: 300, minCmdMs: 400,
+    fist: false, candidate: false, candidateSince: 0, lastCmdAt: 0,
+    z: 0, trend: 0, zPrev: 0, trendAt: 0, lastBandAt: 0,
+    port: null, configured: false, ready: false, logs: [], lastReply: ""
+  };
+
+  const rawCanvas = $("rawCanvas");
+  const bandCanvas = $("bandCanvas");
+
+  // ---------------------------------------------------------------- toast
+  let toastTimer = null;
+  function toast(message, bad) {
+    const el = $("toast");
+    el.textContent = message;
+    el.classList.toggle("bad", !!bad);
+    el.classList.add("show");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("show"), 4200);
+  }
+
+  // ------------------------------------------------------------- transports
+  let port = null, reader = null, bleDevice = null, bleChar = null;
+  let bridgeSource = null, demoTimer = null;
+  let bleBuf = "";
+  let bleConnecting = false;
+  let bleRetry = 0, bleBusy = false;
+  let bleConnectedAt = -1;
+  const bleDecoder = new TextDecoder();
+  const demo = { t: 0, tick: 0, level: 0, clench: 0, hold: false, clenchHold: false };
+
+  function setMode(mode, link) {
+    state.mode = mode;
+    state.link = link || "";
+    state.reading = !!mode;
+  }
+
+  async function disconnectAll() {
+    state.reading = false;
+    setMode(null, "");
+
+    if (hand.auto) {
+      hand.auto = false;
+      hand.candidate = false;
+      const autoCb = $("handAuto");
+      if (autoCb) autoCb.checked = false;
+    }
+
+    if (demoTimer) { clearInterval(demoTimer); demoTimer = null; }
+    demo.hold = false;
+    demo.clenchHold = false;
+
+    try { if (reader) await reader.cancel(); } catch (e) {}
+    reader = null;
+    try { if (port) await port.close(); } catch (e) {}
+    port = null;
+
+    try { if (bleChar) bleChar.removeEventListener("characteristicvaluechanged", onBleValue); } catch (e) {}
+    bleChar = null;
+    bleBuf = "";
+    try { if (bleDevice && bleDevice.gatt.connected) bleDevice.gatt.disconnect(); } catch (e) {}
+    bleDevice = null;
+
+    try { if (bridgeSource) bridgeSource.close(); } catch (e) {}
+    bridgeSource = null;
+  }
+
+  async function connectSerial(baud, label) {
+    if (!("serial" in navigator)) {
+      toast("Web Serial is not available in this browser. Use Chrome/Edge, or Demo mode.", true);
+      return;
+    }
+    await disconnectAll();
+    try {
+      const p = await navigator.serial.requestPort();
+      await p.open({ baudRate: baud });
+      port = p;
+      const decoder = new TextDecoderStream();
+      p.readable.pipeTo(decoder.writable).catch(() => {});
+      reader = decoder.readable.getReader();
+      setMode("serial", label || ("USB " + baud));
+      toast("Connected on " + (label || ("USB " + baud)) + ".");
+      readSerialLoop();
+    } catch (e) {
+      toast("Could not open the port: " + ((e && e.message) || e) +
+        " — close the Arduino Serial Monitor first.", true);
+    }
+  }
+
+  async function readSerialLoop() {
+    const myReader = reader;
+    let buf = "";
+    try {
+      while (state.reading && reader === myReader) {
+        const r = await myReader.read();
+        if (r.done) break;
+        buf += r.value;
+        const lines = buf.split(/\r?\n/);
+        buf = lines.pop();
+        for (let i = 0; i < lines.length; i++) feedLine(lines[i].trim());
+        if (buf.length > 4000) buf = "";
+      }
+    } catch (e) {
+      if (state.reading && reader === myReader) {
+        toast("Serial link lost: " + ((e && e.message) || e), true);
+      }
+    } finally {
+      if (reader === myReader) reader = null;
+    }
+  }
+
+  function onBleValue(event) {
+    bleBuf += bleDecoder.decode(event.target.value);
+    const lines = bleBuf.split(/\r?\n/);
+    bleBuf = lines.pop();
+    for (let i = 0; i < lines.length; i++) feedLine(lines[i].trim());
+    if (bleBuf.length > 4000) bleBuf = "";
+  }
+
+  async function subscribeBle(device) {
+    bleConnecting = true;
+    try {
+      const server = await device.gatt.connect();
+      const service = await server.getPrimaryService(0xFFE0);
+      const ch = await service.getCharacteristic(0xFFE1);
+      ch.addEventListener("characteristicvaluechanged", onBleValue);
+      await ch.startNotifications();
+      if (!device.gatt.connected) throw new Error("link dropped while subscribing");
+      bleChar = ch;
+      bleBuf = "";
+      bleConnectedAt = performance.now();
+      setMode("ble", "BT BLE");
+    } finally {
+      bleConnecting = false;
+    }
+  }
+
+  async function probeBridge() {
+    if (typeof fetch !== "function") return false;
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 800) : 0;
+    try {
+      const r = await fetch("http://127.0.0.1:8765/health",
+        ctrl ? { cache: "no-store", signal: ctrl.signal } : { cache: "no-store" });
+      if (!r.ok) return false;
+      return (await r.text()).trim().toLowerCase() === "ok";
+    } catch (e) {
+      return false;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async function connectBle() {
+    if (bleBusy) return;
+    bleBusy = true;
+    try {
+      if (await probeBridge()) {
+        await connectBridge("prefer");
+        return;
+      }
+      if (!navigator.bluetooth) {
+        toast("Web Bluetooth is not available in this browser. Use Chrome/Edge, or Demo mode.", true);
+        return;
+      }
+      await disconnectAll();
+      bleDevice = await navigator.bluetooth.requestDevice({
+        filters: [{ namePrefix: "Neuro" }],
+        optionalServices: [0xFFE0]
+      });
+      bleDevice.addEventListener("gattserverdisconnected", onBleDisconnected);
+      bleRetry = 0;
+      await subscribeBle(bleDevice);
+      toast("Bluetooth connected. Raw waveform (64 Hz) and band envelopes are live.");
+    } catch (e) {
+      await disconnectAll().catch(() => {});
+      toast("Bluetooth failed: " + ((e && e.message) || e) +
+        " Run tools/ble_bridge.py and click Bluetooth BLE again to use the stable bridge.", true);
+    } finally {
+      bleBusy = false;
+    }
+  }
+
+  function onBleDisconnected() {
+    if (bleConnecting) return;
+    if (state.mode !== "ble" || !bleDevice) return;
+    state.reading = false;
+    try { if (bleChar) bleChar.removeEventListener("characteristicvaluechanged", onBleValue); } catch (e) {}
+    bleChar = null;
+    const device = bleDevice;
+    const fastDrop = bleConnectedAt >= 0 && (performance.now() - bleConnectedAt < 3000);
+    let bridgeChecked = false;
+
+    const attempt = async () => {
+      if (state.mode !== "ble" || bleDevice !== device) return;
+      if (fastDrop && !bridgeChecked) {
+        bridgeChecked = true;
+        if (await probeBridge()) {
+          await connectBridge("drop");
+          return;
+        }
+      }
+      if (bleRetry >= 3) {
+        try { if (device.gatt.connected) device.gatt.disconnect(); } catch (e) {}
+        bleDevice = null;
+        bleBuf = "";
+        setMode(null, "");
+        toast("Bluetooth link kept dropping. Unpair NeuroExplorer in Windows Bluetooth settings, or run tools/ble_bridge.py and reconnect.", true);
+        return;
+      }
+      bleRetry++;
+      toast(`Bluetooth link lost. Reconnecting (${bleRetry}/3)...`, true);
+      setTimeout(async () => {
+        try {
+          await subscribeBle(device);
+          bleRetry = 0;
+          toast("Bluetooth reconnected.");
+        } catch (e) {
+          attempt();
+        }
+      }, 700);
+    };
+
+    attempt();
+  }
+
+  async function connectBridge(reason) {
+    if (typeof EventSource === "undefined") {
+      toast("This browser has no EventSource support. Use Chrome/Edge.", true);
+      return false;
+    }
+    await disconnectAll();
+    setMode("bridge", "BT BRIDGE");
+    bridgeSource = new EventSource("http://127.0.0.1:8765/stream");
+    bridgeSource.onmessage = (e) => { if (e.data) feedLine(String(e.data).trim()); };
+    bridgeSource.onerror = () => {
+      if (state.mode === "bridge") {
+        toast("Bridge stream not reachable. Run tools/ble_bridge.py and keep it open.", true);
+      }
+    };
+    toast(reason === "drop"
+      ? "Web Bluetooth dropped on Windows; switched to the stable Bluetooth bridge."
+      : reason === "prefer"
+        ? "Bluetooth bridge detected; using it instead of Web Bluetooth for a stable link."
+        : "Bridge connected. Raw waveform (64 Hz) and band envelopes are live.");
+    return true;
+  }
+
+  function startDemo() {
+    disconnectAll().then(() => {
+      demo.t = 0; demo.tick = 0; demo.level = 0; demo.clench = 0;
+      demo.hold = false; demo.clenchHold = false;
+      setMode("demo", "DEMO");
+      demoTimer = setInterval(demoStep, 8);
+      toast("Demo running. Hold the mouse or Space for attention, C for a jaw clench.");
+    });
+  }
+
+  function demoStep() {
+    demo.t += 0.008;
+    demo.level += ((demo.hold ? 1 : 0) - demo.level) * 0.09;
+    demo.clench += ((demo.clenchHold ? 1 : 0) - demo.clench) * 0.16;
+    const rnd = () => Math.random() - 0.5;
+    const blink = (demo.t % 4.2) < 0.16 ? 1 : 0;
+    const now = performance.now();
+
+    const rawV = 512
+      + Math.sin(demo.t * 2 * Math.PI * 10) * 70 * (1 - demo.level * 0.35)
+      + Math.sin(demo.t * 2 * Math.PI * 17) * 30 * (1 + demo.level * 0.5)
+      + Math.sin(demo.t * 2 * Math.PI * 50) * 6
+      + rnd() * 14
+      + blink * 160;
+    feedLine("R," + Math.round(clamp(rawV, 0, 1023)));
+
+    demo.tick++;
+    if (demo.tick % 5 === 0) {
+      const s = {
+        beta: 2.6 + demo.level * 4.2 + rnd() * 0.12,
+        alpha: 4.6 - demo.level * 2.2 + rnd() * 0.12,
+        theta: 2.2 + Math.sin(demo.t * 0.4) * 0.12 + rnd() * 0.06,
+        emg: 0.8 + demo.clench * 5.0 + rnd() * 0.05,
+        art: 0.55 + blink * 3.4 + Math.abs(rnd()) * 0.06,
+        mains: 0.06,
+        contact: 96
+      };
+      feedLine("V," + s.beta.toFixed(2) + "," + s.alpha.toFixed(2) + "," +
+        s.theta.toFixed(2) + "," + s.emg.toFixed(2) + "," + s.art.toFixed(2) +
+        "," + Math.round(s.mains * 100) + "," + Math.round(s.contact));
+    }
+  }
+
+  // ---------------------------------------------------------------- parsing
+  function pushParserLine(line, kind) {
+    parser.lines.push({ line: line, kind: kind });
+    if (parser.lines.length > 80) parser.lines.splice(0, parser.lines.length - 80);
+    parser.dirty = true;
+  }
+
+  function feedLine(line) {
+    if (!line) return;
+    parser.total++;
+    parser.bytes += line.length + 1;
+
+    if (line.charAt(0) === "#") {
+      parser.comments++;
+      pushParserLine(line, "comment");
+      return;
+    }
+
+    if (line.charAt(0) === "R" && line.charAt(1) === ",") {
+      const v = Number(line.slice(2));
+      if (isFinite(v)) {
+        parser.raw++;
+        pushParserLine(line, "r");
+        ingestRaw(v, performance.now());
+      } else {
+        parser.bad++;
+        pushParserLine(line, "bad");
+      }
+      return;
+    }
+
+    let s = null;
+    let parts = null;
+    let legacy = false;
+    if (line.charAt(0) === "V" && line.charAt(1) === ",") {
+      const p = line.split(",");
+      if (p.length >= 8) {
+        parts = p;
+        s = {
+          beta: +p[1], alpha: +p[2], theta: +p[3], emg: +p[4],
+          art: +p[5], mains: clamp(+p[6] / 100, 0, 1), contact: +p[7]
+        };
+      }
+    } else {
+      // Older 09-bci-mindgame format: focus,beta,alpha,artifact,noise
+      const p = line.split(",");
+      if (p.length >= 5) {
+        parts = p;
+        legacy = true;
+        s = {
+          beta: +p[1], alpha: +p[2], theta: 0, emg: 0,
+          art: +p[3], mains: 0, contact: 100
+        };
+      }
+    }
+
+    if (!s) {
+      parser.bad++;
+      pushParserLine(line, "bad");
+      return;
+    }
+    if (!isFinite(s.beta) || !isFinite(s.alpha) || s.beta < 0 || s.alpha < 0 ||
+        !isFinite(s.theta) || !isFinite(s.emg) || !isFinite(s.art) ||
+        !isFinite(s.mains) || !isFinite(s.contact)) {
+      parser.bad++;
+      pushParserLine(line, "bad");
+      return;
+    }
+    parser.band++;
+    parser.lastVLine = line;
+    parser.lastVParts = parts;
+    parser.legacy = legacy;
+    pushParserLine(line, "v");
+    ingestBands(s, performance.now());
+  }
+
+  function ingestRaw(v, t) {
+    state.raw.push({ t: t, v: v });
+    state.rawCount++;
+    state.packets++;
+    state.lastRawAt = t;
+    if (state.raw.length > 12000) state.raw.splice(0, state.raw.length - 10000);
+  }
+
+  function ingestBands(s, t) {
+    state.bands.push({
+      t: t,
+      beta: s.beta, alpha: s.alpha, theta: s.theta, emg: s.emg, art: s.art,
+      mains: s.mains, contact: s.contact
+    });
+    state.bandCount++;
+    state.packets++;
+    state.lastBandAt = t;
+    state.lastContact = s.contact;
+    state.lastMains = s.mains;
+    if (state.bands.length > 4000) state.bands.splice(0, state.bands.length - 3000);
+    handSample(s.beta, t);
+  }
+
+  // ----------------------------------------------------------------- canvas
+  function prepare(canvas) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(240, canvas.clientWidth || 600);
+    const h = Math.max(140, canvas.clientHeight || 220);
+    const pw = Math.max(1, Math.floor(w * dpr));
+    const ph = Math.max(1, Math.floor(h * dpr));
+    if (canvas.width !== pw) canvas.width = pw;
+    if (canvas.height !== ph) canvas.height = ph;
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx: ctx, w: w, h: h };
+  }
+
+  const PAD = { l: 46, r: 12, t: 12, b: 20 };
+
+  function drawGrid(ctx, w, h) {
+    const x0 = PAD.l, x1 = w - PAD.r;
+    const y0 = PAD.t, y1 = h - PAD.b;
+
+    ctx.clearRect(0, 0, w, h);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = "#e6eaef";
+    ctx.beginPath();
+    for (let i = 0; i <= 4; i++) {
+      const y = y0 + (y1 - y0) * i / 4;
+      ctx.moveTo(x0, y);
+      ctx.lineTo(x1, y);
+    }
+    for (let i = 0; i <= 5; i++) {
+      const x = x0 + (x1 - x0) * i / 5;
+      ctx.moveTo(x, y0);
+      ctx.lineTo(x, y1);
+    }
+    ctx.stroke();
+
+    ctx.fillStyle = "#7d8896";
+    ctx.font = "500 10px ui-monospace, SFMono-Regular, Consolas, monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    for (let i = 0; i <= 5; i++) {
+      const x = x0 + (x1 - x0) * i / 5;
+      const secs = state.windowSec * (1 - i / 5);
+      const label = i === 5 ? "now" : "-" + (secs < 10 ? secs.toFixed(1) : secs.toFixed(0)) + "s";
+      ctx.fillText(label, x, y1 + 5);
+    }
+  }
+
+  function lastStartIndex(arr, t0) {
+    if (!arr.length) return 0;
+    let lo = 0, hi = arr.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (arr[mid].t < t0) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  function drawRaw() {
+    const p = prepare(rawCanvas);
+    const ctx = p.ctx, w = p.w, h = p.h;
+    drawGrid(ctx, w, h);
+
+    const now = state.paused ? state.viewNow : performance.now();
+    if (!state.paused) state.viewNow = now;
+    const t0 = now - state.windowSec * 1000;
+    const start = lastStartIndex(state.raw, t0);
+    const n = state.raw.length;
+    const count = n - start;
+
+    let lo = 0, hi = 1023;
+    if (state.autoScale && count > 1) {
+      lo = Infinity; hi = -Infinity;
+      for (let i = start; i < n; i++) {
+        const v = state.raw[i].v;
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+      if (hi - lo < 24) {
+        const c = (hi + lo) / 2;
+        lo = c - 12;
+        hi = c + 12;
+      }
+      const pad = (hi - lo) * 0.12;
+      lo -= pad;
+      hi += pad;
+    }
+
+    const x0 = PAD.l, x1 = w - PAD.r, y0 = PAD.t, y1 = h - PAD.b;
+
+    ctx.fillStyle = "#7d8896";
+    ctx.font = "500 10px ui-monospace, SFMono-Regular, Consolas, monospace";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    for (let i = 0; i <= 4; i++) {
+      const v = hi - (hi - lo) * i / 4;
+      const y = y0 + (y1 - y0) * i / 4;
+      ctx.fillText(v.toFixed(0), PAD.l - 7, y);
+    }
+
+    if (count < 2) return;
+
+    const xOf = (t) => x0 + ((t - t0) / (state.windowSec * 1000)) * (x1 - x0);
+    const yOf = (v) => y0 + (1 - (v - lo) / (hi - lo || 1)) * (y1 - y0);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x0, y0, x1 - x0, y1 - y0);
+    ctx.clip();
+
+    ctx.beginPath();
+    for (let i = start; i < n; i++) {
+      const x = xOf(state.raw[i].t);
+      const y = yOf(state.raw[i].v);
+      if (i === start) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = "#1f4e79";
+    ctx.lineWidth = 1.25;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawBands() {
+    const p = prepare(bandCanvas);
+    const ctx = p.ctx, w = p.w, h = p.h;
+    drawGrid(ctx, w, h);
+
+    const now = state.paused ? state.viewNow : performance.now();
+    if (!state.paused) state.viewNow = now;
+    const t0 = now - state.windowSec * 1000;
+    const start = lastStartIndex(state.bands, t0);
+    const n = state.bands.length;
+    const count = n - start;
+
+    const active = BANDS.filter((b) => state.enabled[b.key]);
+    if (count < 2 || !active.length) return;
+
+    let sharedLo = Infinity, sharedHi = -Infinity;
+    if (!state.normalize) {
+      for (let i = start; i < n; i++) {
+        for (let j = 0; j < active.length; j++) {
+          const v = state.bands[i][active[j].key];
+          if (v < sharedLo) sharedLo = v;
+          if (v > sharedHi) sharedHi = v;
+        }
+      }
+      if (!isFinite(sharedLo)) { sharedLo = 0; sharedHi = 1; }
+    }
+
+    const x0 = PAD.l, x1 = w - PAD.r, y0 = PAD.t, y1 = h - PAD.b;
+    const xOf = (t) => x0 + ((t - t0) / (state.windowSec * 1000)) * (x1 - x0);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x0, y0, x1 - x0, y1 - y0);
+    ctx.clip();
+
+    for (let j = 0; j < active.length; j++) {
+      const band = active[j];
+      let lo = sharedLo, hi = sharedHi;
+
+      if (state.normalize) {
+        lo = Infinity; hi = -Infinity;
+        for (let i = start; i < n; i++) {
+          const v = state.bands[i][band.key];
+          if (v < lo) lo = v;
+          if (v > hi) hi = v;
+        }
+        if (!isFinite(lo)) { lo = 0; hi = 1; }
+        if (hi - lo < 1e-6) {
+          const c = (hi + lo) / 2 || 0;
+          lo = c - 0.5;
+          hi = c + 0.5;
+        }
+        const pad = (hi - lo) * 0.10;
+        lo -= pad;
+        hi += pad;
+      } else {
+        if (!isFinite(lo)) { lo = 0; hi = 1; }
+        if (hi - lo < 1e-6) {
+          const c = (hi + lo) / 2 || 0;
+          lo = c - 0.5;
+          hi = c + 0.5;
+        }
+        const pad = (hi - lo) * 0.10;
+        lo -= pad;
+        hi += pad;
+      }
+
+      const yOf = (v) => y0 + (1 - (v - lo) / (hi - lo || 1)) * (y1 - y0);
+
+      ctx.beginPath();
+      for (let i = start; i < n; i++) {
+        const x = xOf(state.bands[i].t);
+        const y = yOf(state.bands[i][band.key]);
+        if (i === start) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = band.color;
+      ctx.lineWidth = 1.6;
+      ctx.lineJoin = "round";
+      ctx.globalAlpha = 0.95;
+      ctx.stroke();
+    }
+
+    ctx.restore();
+    ctx.globalAlpha = 1;
+
+    // A small zero/centre reference when using a shared scale.
+    if (!state.normalize) {
+      const mid = (sharedLo + sharedHi) / 2;
+      const yOf = (v) => y0 + (1 - (v - sharedLo) / (sharedHi - sharedLo || 1)) * (y1 - y0);
+      const y = yOf(mid);
+      ctx.strokeStyle = "#c9d0d9";
+      ctx.setLineDash([4, 5]);
+      ctx.beginPath();
+      ctx.moveTo(x0, y);
+      ctx.lineTo(x1, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  // ------------------------------------------------------ parsing & robot hand
+  function renderParserStream() {
+    if (!parser.dirty) return;
+    parser.dirty = false;
+    const el = $("parserStream");
+    if (!el) return;
+    if (!parser.lines.length) {
+      el.textContent = "Waiting for telemetry\u2026";
+      return;
+    }
+    if (typeof document.createElement !== "function") {
+      el.textContent = parser.lines.map(function (x) { return x.line; }).join("\n");
+      return;
+    }
+    el.textContent = "";
+    for (let i = 0; i < parser.lines.length; i++) {
+      const div = document.createElement("div");
+      div.className = "pline " + parser.lines[i].kind;
+      div.textContent = parser.lines[i].line;
+      el.appendChild(div);
+    }
+    el.scrollTop = el.scrollHeight;
+  }
+
+  function setDecodedField(tokenId, valueId, token, val) {
+    const t = $(tokenId);
+    const v = $(valueId);
+    if (t) t.textContent = token === undefined || token === null ? "\u2014" : String(token);
+    if (v) v.textContent = val;
+  }
+
+  function updateDecoded() {
+    const has = !!parser.lastVLine;
+    $("decodedRaw").textContent = has ? parser.lastVLine : "No V packet yet";
+    $("parserFormat").textContent = !has ? "\u2014" : (parser.legacy ? "legacy 5-field" : "8-field V");
+    const p = parser.lastVParts || [];
+    const b = state.bands.length ? state.bands[state.bands.length - 1] : null;
+    const fmt = function (v, n) {
+      return (v === undefined || v === null || !isFinite(v)) ? "\u2014" : Number(v).toFixed(n);
+    };
+    if (parser.legacy && has) {
+      setDecodedField("ptBeta", "pvBeta", p[1], b ? fmt(b.beta, 2) + " a.u." : "\u2014");
+      setDecodedField("ptAlpha", "pvAlpha", p[2], b ? fmt(b.alpha, 2) + " a.u." : "\u2014");
+      setDecodedField("ptTheta", "pvTheta", "\u2014", b ? fmt(b.theta, 2) + " a.u." : "\u2014");
+      setDecodedField("ptEmg", "pvEmg", "\u2014", b ? fmt(b.emg, 2) + " a.u." : "\u2014");
+      setDecodedField("ptArt", "pvArt", p[3], b ? fmt(b.art, 2) + " a.u." : "\u2014");
+      setDecodedField("ptMains", "pvMains", "\u2014", b ? Math.round(b.mains * 100) + "%" : "\u2014");
+      setDecodedField("ptContact", "pvContact", "\u2014", b ? fmt(b.contact, 0) + " / 100" : "\u2014");
+    } else {
+      setDecodedField("ptBeta", "pvBeta", p[1], b ? fmt(b.beta, 2) + " a.u." : "\u2014");
+      setDecodedField("ptAlpha", "pvAlpha", p[2], b ? fmt(b.alpha, 2) + " a.u." : "\u2014");
+      setDecodedField("ptTheta", "pvTheta", p[3], b ? fmt(b.theta, 2) + " a.u." : "\u2014");
+      setDecodedField("ptEmg", "pvEmg", p[4], b ? fmt(b.emg, 2) + " a.u." : "\u2014");
+      setDecodedField("ptArt", "pvArt", p[5], b ? fmt(b.art, 2) + " a.u." : "\u2014");
+      setDecodedField("ptMains", "pvMains", p[6], b ? Math.round(b.mains * 100) + "%" : "\u2014");
+      setDecodedField("ptContact", "pvContact", p[7], b ? fmt(b.contact, 0) + " / 100" : "\u2014");
+    }
+  }
+
+  function updateStats(now) {
+    const t0 = (state.paused ? state.viewNow : now) - state.windowSec * 1000;
+    const rStart = lastStartIndex(state.raw, t0);
+    const rN = state.raw.length - rStart;
+    let mean = 0, rms = 0, sd = 0, lo = 0, hi = 0;
+    if (rN > 0) {
+      lo = Infinity; hi = -Infinity;
+      let sum = 0, sq = 0;
+      for (let i = rStart; i < state.raw.length; i++) {
+        const v = state.raw[i].v;
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+        sum += v; sq += v * v;
+      }
+      mean = sum / rN;
+      rms = Math.sqrt(sq / rN);
+      let ve = 0;
+      for (let i = rStart; i < state.raw.length; i++) {
+        const d = state.raw[i].v - mean;
+        ve += d * d;
+      }
+      sd = Math.sqrt(ve / rN);
+    }
+
+    const bStart = lastStartIndex(state.bands, t0);
+    const bN = state.bands.length - bStart;
+    let bSum = 0, aSum = 0, tSum = 0, eSum = 0, artSum = 0, cSum = 0, mSum = 0;
+    for (let i = bStart; i < state.bands.length; i++) {
+      const p = state.bands[i];
+      bSum += p.beta; aSum += p.alpha; tSum += p.theta;
+      eSum += p.emg; artSum += p.art;
+      cSum += p.contact; mSum += p.mains * 100;
+    }
+    const bMean = bN ? bSum / bN : 0;
+    const aMean = bN ? aSum / bN : 0;
+    const tMean = bN ? tSum / bN : 0;
+    const eMean = bN ? eSum / bN : 0;
+    const artMean = bN ? artSum / bN : 0;
+    const total = bSum + aSum + tSum + eSum + artSum;
+    const pct = function (v) { return total > 0 ? Math.round(v / total * 100) : 0; };
+    const fmt = function (v, n) {
+      return (v === undefined || v === null || !isFinite(v)) ? "\u2014" : Number(v).toFixed(n);
+    };
+
+    $("statsMeta").textContent = state.windowSec + " s window \u00b7 ADC counts / a.u.";
+    $("stRawN").textContent = String(rN);
+    $("stRawMean").textContent = rN ? fmt(mean, 1) : "\u2014";
+    $("stRawRange").textContent = rN ? fmt(lo, 0) + " \u2013 " + fmt(hi, 0) : "\u2014";
+    $("stRawRms").textContent = rN ? fmt(rms, 1) : "\u2014";
+    $("stRawStd").textContent = rN ? fmt(sd, 1) : "\u2014";
+
+    $("stBetaMean").textContent = bN ? fmt(bMean, 2) : "\u2014";
+    $("stAlphaMean").textContent = bN ? fmt(aMean, 2) : "\u2014";
+    $("stThetaMean").textContent = bN ? fmt(tMean, 2) : "\u2014";
+    $("stAlphaBeta").textContent = (bN && bMean > 0) ? fmt(aMean / bMean, 2) : "\u2014";
+    $("stBandShare").textContent = bN
+      ? "\u03b2 " + pct(bSum) + " / \u03b1 " + pct(aSum) + " / \u03b8 " + pct(tSum) + "%"
+      : "\u2014";
+    $("stArtShare").textContent = bN
+      ? pct(eSum) + " / " + pct(artSum) + "%"
+      : "\u2014";
+    $("stBetaZ").textContent = fmt(hand.z, 2);
+    const tr = hand.trend;
+    $("stBetaTrend").textContent = !bN ? "\u2014"
+      : Math.abs(tr) < 0.15 ? "steady"
+      : (tr > 0 ? "rising +" : "falling ") + tr.toFixed(2);
+
+    $("stLines").textContent = String(parser.total);
+    $("stLineSplit").textContent = parser.raw + " / " + parser.band;
+    $("stBadLines").textContent = String(parser.bad);
+    $("stBytes").textContent = parser.bytes > 1024
+      ? (parser.bytes / 1024).toFixed(1) + " KB"
+      : parser.bytes + " B";
+    const last = Math.max(state.lastRawAt || 0, state.lastBandAt || 0);
+    $("stAge").textContent = last ? ((now - last) / 1000).toFixed(1) + " s ago" : "\u2014";
+    $("stContactAvg").textContent = bN ? (cSum / bN).toFixed(0) + "%" : "\u2014";
+    $("stMainsAvg").textContent = bN ? (mSum / bN).toFixed(1) + "%" : "\u2014";
+    $("stRawRate").textContent = state.rawRate + " Hz";
+    $("stBandRate").textContent = state.bandRate + " Hz";
+    $("stLink").textContent = state.link || "\u2014";
+  }
+
+  function handLog(message) {
+    hand.logs.unshift(message);
+    if (hand.logs.length > 5) hand.logs.length = 5;
+    const el = $("handLog");
+    if (el) el.textContent = hand.logs.join("\n");
+  }
+
+  async function handCommand(cmd, source) {
+    if (typeof fetch !== "function") {
+      handLog("fetch() unavailable in this browser");
+      return;
+    }
+    const now = performance.now();
+    hand.lastCmdAt = now;
+    try {
+      const r = await fetch("http://127.0.0.1:8765/hand?cmd=" + encodeURIComponent(cmd),
+        { cache: "no-store" });
+      let data = null;
+      try { data = await r.json(); } catch (e) {}
+      if (!r.ok || !data || data.ok === false) {
+        throw new Error((data && data.error) || ("HTTP " + r.status));
+      }
+      hand.ready = true;
+      hand.lastReply = data.reply || "";
+      if (cmd === "F") hand.fist = true;
+      else if (cmd === "O") hand.fist = false;
+      handLog((source ? "[" + source + "] " : "") + cmd + " \u2192 " + (data.reply || "sent (no reply)"));
+    } catch (e) {
+      hand.ready = false;
+      handLog((source ? "[" + source + "] " : "") + cmd + " failed: " + ((e && e.message) || e));
+    }
+  }
+
+  function handSample(beta, t) {
+    const dt = hand.lastBandAt ? clamp((t - hand.lastBandAt) / 1000, 0.02, 1) : 0.1;
+    hand.lastBandAt = t;
+    hand.z = betaNorm.update(beta, dt);
+    if (!hand.trendAt) { hand.trendAt = t; hand.zPrev = hand.z; }
+    else if (t - hand.trendAt >= 1000) {
+      hand.trend = hand.z - hand.zPrev;
+      hand.zPrev = hand.z;
+      hand.trendAt = t;
+    }
+    if (hand.auto) handAutoStep(t);
+  }
+
+  function handAutoStep(now) {
+    const want = hand.fist ? hand.z > hand.release : hand.z >= hand.threshold;
+    if (want !== hand.candidate) {
+      hand.candidate = want;
+      hand.candidateSince = now;
+      return;
+    }
+    if (want === hand.fist) return;
+    if (now - hand.candidateSince < hand.holdMs) return;
+    if (now - hand.lastCmdAt < hand.minCmdMs) return;
+    hand.fist = want;
+    handCommand(want ? "F" : "O", "auto");
+  }
+
+  function updateHandUi() {
+    $("handZ").textContent = hand.z.toFixed(2);
+    const zPos = clamp((hand.z + 1) / 4 * 100, 0, 100);
+    $("handZBar").style.width = zPos.toFixed(0) + "%";
+    $("handZBar").classList.toggle("fist", hand.fist);
+    const stateEl = $("handState");
+    stateEl.textContent = hand.fist ? "FIST" : "OPEN";
+    stateEl.classList.toggle("fist", hand.fist);
+    $("handThresholdMark").style.left = clamp((hand.threshold + 1) / 4 * 100, 0, 100).toFixed(0) + "%";
+    $("handThresholdVal").textContent = hand.threshold.toFixed(1);
+  }
+
+  let handStatusBusy = false;
+  async function refreshHandStatus() {
+    if (handStatusBusy || typeof fetch !== "function") return;
+    handStatusBusy = true;
+    try {
+      const r = await fetch("http://127.0.0.1:8765/hand/status", { cache: "no-store" });
+      let data = null;
+      try { data = await r.json(); } catch (e) {}
+      if (!r.ok || !data) throw new Error("bad status");
+      hand.configured = !!data.configured;
+      hand.port = data.port || null;
+      hand.ready = !!data.ok;
+      if (!hand.configured) {
+        setBadge($("handBadge"), "NO COM", "warn");
+        if (!hand.logs.length) handLog("Bridge up; restart with --hand-com COMx");
+      } else {
+        setBadge($("handBadge"), "READY " + hand.port, "good");
+        if (!hand.logs.length) handLog("Bridge hand port: " + hand.port + " @ " + data.baud);
+      }
+    } catch (e) {
+      setBadge($("handBadge"), "NO BRIDGE", "bad");
+      if (!hand.logs.length) handLog("Hand bridge offline \u2014 run tools/ble_bridge.py");
+    } finally {
+      handStatusBusy = false;
+    }
+  }
+
+  // ------------------------------------------------------------------- HUD
+  let lastHud = 0;
+
+  function setBadge(el, text, cls) {
+    el.textContent = text;
+    el.className = "badge" + (cls ? " " + cls : "");
+  }
+
+  function signalState() {
+    if (state.paused) return { text: "PAUSED", cls: "warn" };
+    if (state.mode === "demo") return { text: "DEMO", cls: "good" };
+    if (!state.lastBandAt) return { text: "NO SIGNAL", cls: "" };
+    const age = performance.now() - state.lastBandAt;
+    if (age > 3000) return { text: "STALE", cls: "bad" };
+    if (state.lastContact !== null && state.lastContact < 35) return { text: "NO CONTACT", cls: "bad" };
+    if ((state.lastContact !== null && state.lastContact < 62) ||
+        (state.lastMains !== null && state.lastMains > 0.5)) return { text: "NOISY", cls: "warn" };
+    return { text: "CLEAN", cls: "good" };
+  }
+
+  function updateHud() {
+    setBadge($("linkBadge"), state.link || "OFFLINE", state.mode ? "good" : "");
+    const sig = signalState();
+    setBadge($("sigBadge"), sig.text, sig.cls);
+
+    const c = state.lastContact;
+    $("contactVal").textContent = c === null ? "—" : c.toFixed(0) + "%";
+    $("contactBar").style.width = c === null ? "0%" : clamp(c, 0, 100).toFixed(0) + "%";
+
+    const m = state.lastMains;
+    $("mainsVal").textContent = m === null ? "—" : (m * 100).toFixed(0) + "%";
+    $("mainsBar").style.width = m === null ? "0%" : clamp(m * 100, 0, 100).toFixed(0) + "%";
+
+    $("rawRateVal").textContent = state.rawRate + " Hz";
+    $("rawRateBar").style.width = clamp(state.rawRate / 128 * 100, 0, 100).toFixed(0) + "%";
+    $("bandRateVal").textContent = state.bandRate + " Hz";
+    $("bandRateBar").style.width = clamp(state.bandRate / 25 * 100, 0, 100).toFixed(0) + "%";
+
+    $("rawMeta").textContent = state.rawRate + " Hz · " + state.raw.length + " pts";
+    $("bandMeta").textContent = state.bandRate + " Hz · " + state.bands.length + " pts";
+
+    $("linkVal").textContent = state.link || "—";
+    $("packetVal").textContent = String(state.packets);
+    $("statusVal").textContent = state.paused ? "paused" : (state.mode ? "live" : "idle");
+
+    const last = Math.max(state.lastRawAt || 0, state.lastBandAt || 0);
+    $("lastVal").textContent = last ? ((performance.now() - last) / 1000).toFixed(1) + " s ago" : "—";
+
+    const b = state.bands.length ? state.bands[state.bands.length - 1] : null;
+    const fmt = (v) => (v === undefined || v === null || !isFinite(v)) ? "—" : v.toFixed(2);
+    $("lvBeta").textContent = b ? fmt(b.beta) : "—";
+    $("lvAlpha").textContent = b ? fmt(b.alpha) : "—";
+    $("lvTheta").textContent = b ? fmt(b.theta) : "—";
+    $("lvEmg").textContent = b ? fmt(b.emg) : "—";
+    $("lvArt").textContent = b ? fmt(b.art) : "—";
+
+    const rawVisible = countInWindow(state.raw) > 1;
+    const rawEmpty = $("rawEmpty");
+    if (rawVisible) {
+      rawEmpty.classList.add("hide");
+    } else {
+      rawEmpty.classList.remove("hide");
+      if (!state.mode) rawEmpty.textContent = "Connect the board or start Demo mode.";
+      else if (state.mode === "ble" || state.mode === "bridge" ||
+               (state.mode === "serial" && state.link.indexOf("SPP") !== -1)) {
+        rawEmpty.textContent = "Waiting for EEG samples (64 Hz on Bluetooth, 128 Hz on USB).";
+      }
+      else if (!state.lastRawAt) rawEmpty.textContent = "No raw EEG yet — check the raw telemetry stream in the firmware.";
+      else rawEmpty.textContent = "No raw samples in this window.";
+    }
+
+    const bandEmpty = $("bandEmpty");
+    if (state.bands.length > 1) bandEmpty.classList.add("hide");
+    else {
+      bandEmpty.classList.remove("hide");
+      bandEmpty.textContent = state.mode ? "Waiting for band data…" : "Connect the board or start Demo mode.";
+    }
+
+    if (hand.auto && hand.fist && state.lastBandAt &&
+        (performance.now() - state.lastBandAt) > 4000) {
+      hand.fist = false;
+      handLog("[stale] no band data \u2014 opening hand");
+      handCommand("O", "stale");
+    }
+
+    renderParserStream();
+    $("parserMeta").textContent = parser.total + " lines";
+    $("parserCounts").textContent = "R " + parser.raw + " \u00b7 V " + parser.band + " \u00b7 bad " + parser.bad;
+    updateDecoded();
+    updateHandUi();
+    updateStats(performance.now());
+  }
+
+  function countInWindow(arr) {
+    if (!arr.length) return 0;
+    const t0 = (state.paused ? state.viewNow : performance.now()) - state.windowSec * 1000;
+    return arr.length - lastStartIndex(arr, t0);
+  }
+
+  // ---------------------------------------------------------------- export
+  function download(name, text) {
+    const blob = new Blob([text], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1200);
+  }
+
+  function exportBands() {
+    if (!state.bands.length) { toast("No band data to export yet.", true); return; }
+    const t0 = state.bands[0].t;
+    const rows = ["time_s,beta,alpha,theta,emg,artefact,mains,contact"];
+    for (let i = 0; i < state.bands.length; i++) {
+      const p = state.bands[i];
+      rows.push([
+        ((p.t - t0) / 1000).toFixed(3),
+        p.beta.toFixed(4), p.alpha.toFixed(4), p.theta.toFixed(4),
+        p.emg.toFixed(4), p.art.toFixed(4),
+        (p.mains * 100).toFixed(2), p.contact.toFixed(1)
+      ].join(","));
+    }
+    download("mindglide-bands.csv", rows.join("\n"));
+  }
+
+  function exportRaw() {
+    if (!state.raw.length) { toast("No raw data to export yet.", true); return; }
+    const t0 = state.raw[0].t;
+    const rows = ["time_s,adc"];
+    for (let i = 0; i < state.raw.length; i++) {
+      rows.push(((state.raw[i].t - t0) / 1000).toFixed(4) + "," + state.raw[i].v.toFixed(0));
+    }
+    download("mindglide-raw.csv", rows.join("\n"));
+  }
+
+  // --------------------------------------------------------------- controls
+  document.addEventListener("click", (e) => {
+    const el = e.target.closest("[data-act]");
+    if (!el) return;
+    const act = el.getAttribute("data-act");
+
+    if (act === "connect") connectSerial(115200, "USB 115200");
+    else if (act === "spp") connectSerial(38400, "BT SPP 38400");
+    else if (act === "ble") connectBle();
+    else if (act === "bridge") connectBridge();
+    else if (act === "demo") startDemo();
+    else if (act === "disconnect") { disconnectAll(); toast("Disconnected."); }
+    else if (act === "pause") {
+      state.paused = !state.paused;
+      if (state.paused) state.viewNow = performance.now();
+      $("pauseBtn").textContent = state.paused ? "Resume" : "Pause";
+      $("pauseBtn").classList.toggle("on", state.paused);
+    }
+    else if (act === "clear") {
+      state.raw.length = 0;
+      state.bands.length = 0;
+      state.packets = 0;
+      state.lastRawAt = 0;
+      state.lastBandAt = 0;
+      state.lastContact = null;
+      state.lastMains = null;
+      betaNorm.reset();
+      hand.lastBandAt = 0;
+      hand.candidate = false;
+      hand.z = 0;
+      hand.trend = 0;
+      updateHud();
+    }
+    else if (act === "csv-bands") exportBands();
+    else if (act === "csv-raw") exportRaw();
+    else if (act === "hand-open") handCommand("O", "manual");
+    else if (act === "hand-fist") handCommand("F", "manual");
+    else if (act === "hand-query") handCommand("?", "manual");
+    else if (act === "hand-reset") {
+      betaNorm.reset();
+      hand.lastBandAt = 0;
+      hand.candidate = false;
+      hand.z = 0;
+      hand.trend = 0;
+      hand.trendAt = 0;
+      handLog("Beta baseline reset");
+    }
+  });
+
+  $("windowSel").addEventListener("change", (e) => {
+    state.windowSec = Number(e.target.value) || 10;
+  });
+  $("autoScale").addEventListener("change", (e) => {
+    state.autoScale = e.target.checked;
+  });
+  $("normalize").addEventListener("change", (e) => {
+    state.normalize = e.target.checked;
+  });
+  document.querySelectorAll("[data-band]").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      state.enabled[cb.getAttribute("data-band")] = cb.checked;
+    });
+  });
+
+  $("handThreshold").addEventListener("input", (e) => {
+    hand.threshold = clamp(Number(e.target.value) || 1.4, 0.6, 3.0);
+    hand.release = Math.max(0.2, hand.threshold - 0.4);
+    $("handThresholdVal").textContent = hand.threshold.toFixed(1);
+  });
+  $("handAuto").addEventListener("change", (e) => {
+    hand.auto = e.target.checked;
+    hand.candidate = false;
+    hand.candidateSince = 0;
+    if (hand.auto) {
+      betaNorm.reset();
+      hand.lastBandAt = 0;
+      hand.fist = false;
+      handLog("Auto armed \u2014 keep still to build baseline");
+      handCommand("O", "arm");
+    } else {
+      handLog("Auto disarmed");
+    }
+  });
+
+  // Demo controls: mouse/space = attention, C = jaw clench.
+  window.addEventListener("pointerdown", (e) => {
+    if (state.mode === "demo" && !e.target.closest("button, select, input, label, a")) demo.hold = true;
+  });
+  window.addEventListener("pointerup", () => { demo.hold = false; });
+  window.addEventListener("pointercancel", () => { demo.hold = false; });
+  window.addEventListener("keydown", (e) => {
+    if (state.mode !== "demo") return;
+    if (e.code === "Space") { e.preventDefault(); demo.hold = true; }
+    if (e.code === "KeyC") demo.clenchHold = true;
+  });
+  window.addEventListener("keyup", (e) => {
+    if (e.code === "Space") demo.hold = false;
+    if (e.code === "KeyC") demo.clenchHold = false;
+  });
+
+  // Watchdog: connected but silent.
+  let warnedSilent = false;
+  setInterval(() => {
+    if (!state.mode || state.mode === "demo") { warnedSilent = false; return; }
+    const last = Math.max(state.lastRawAt || 0, state.lastBandAt || 0);
+    if (!last) return;
+    if (performance.now() - last > 6500 && !warnedSilent) {
+      warnedSilent = true;
+      toast("The link is open but no telemetry is arriving. Check the sketch, baud, and that no other program owns the port.", true);
+    }
+  }, 2000);
+
+  // Measured rates + pruning.
+  setInterval(() => {
+    state.rawRate = state.rawCount;
+    state.bandRate = state.bandCount;
+    state.rawCount = 0;
+    state.bandCount = 0;
+  }, 1000);
+
+  refreshHandStatus();
+  setInterval(refreshHandStatus, 8000);
+
+  // ------------------------------------------------------------- main loop
+  function frame() {
+    if (!state.paused) state.viewNow = performance.now();
+    drawRaw();
+    drawBands();
+    const now = performance.now();
+    if (now - lastHud > 100) {
+      lastHud = now;
+      updateHud();
+    }
+    requestAnimationFrame(frame);
+  }
+
+  updateHud();
+  requestAnimationFrame(frame);
+
+  if (location.port === "8765" ||
+      new URLSearchParams(location.search).get("bridge") === "1") {
+    connectBridge("prefer");
+  }
+
+  // Keep a tiny test surface, same spirit as the game.
+  window.__mindglideSignal = {
+    state: state, feed: feedLine, exportBands: exportBands, exportRaw: exportRaw,
+    parser: parser, hand: hand, betaNorm: betaNorm, handCommand: handCommand,
+    refreshHandStatus: refreshHandStatus, updateHud: updateHud
+  };
+})();
+</script>

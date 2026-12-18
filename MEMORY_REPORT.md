@@ -5,6 +5,11 @@ SRAM. All figures below are **static** measurements from a real AVR build.
 Runtime stack use is estimated separately and is not included in the static
 total.
 
+> **2026-12-17 update:** removing the OLED MindGlide/Beta Trainer code and
+> adding Sensor Check / Hand Control / Wireless Info produced a 21,264-byte
+> flash / 1,303-byte SRAM build (65% / 63%). The detailed sections below
+> describe the earlier integrated build and are kept for comparison.
+
 Measured on 2026-12-14 and re-measured on 2026-12-16 with:
 
 - `arduino-cli 1.6.0`
